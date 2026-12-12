@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>登录 · GPT Team Manager</title>
+  <link rel="stylesheet" href="/static/app.css?v=20261212_1">
+</head>
+<body class="login-body">
+  <div class="login-card">
+    <div class="login-brand">
+      <div class="brand-logo">T</div>
+      <div>
+        <h1>GPT Team Manager</h1>
+        <p>受保护双母号 · 子号自动化流水线 · Codex OAuth &amp; Sub2API 工作台</p>
+      </div>
+    </div>
+    {% if error %}
+    <div class="alert-err">{{ error }}</div>
+    {% endif %}
+    <form method="post" action="/login" class="login-form">
+      <label for="password">WebUI 访问密码</label>
+      <input id="password" name="password" type="password" placeholder="请输入 WEBUI_PASSWORD" required autofocus>
+      <button type="submit" class="btn primary full">进入工作台</button>
+    </form>
+  </div>
+</body>
+</html>

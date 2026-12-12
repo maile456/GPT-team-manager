@@ -1,0 +1,49 @@
+# Runtime secrets & local config
+.env
+.env.*
+!.env.example
+config/
+data/
+logs/
+out/
+ref/
+accounts.txt
+accounts-*.txt
+tests/test-config.json
+tests/targets.txt
+tests/sample.har
+tests/sample-curl.txt
+tests/probe*.py
+tests/analyze_*.py
+tests/admin_har_detail.py
+tests/find_field.py
+tests/har_headers.py
+tests/inspect_team_manager_db.py
+tests/show_profiles.py
+tests/token_check.py
+tests/ui_*.py
+tests/verify_*.py
+面板.bat
+
+# SQLite & temp files
+*.db
+*.db-wal
+*.db-shm
+*.bak
+*.tmp
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,762 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GPT Team Manager · 全员 Owner 工作空间池 · Codex 凭证矩阵与额度工作台</title>
+  <link rel="stylesheet" href="/static/app.css?v=20261213_19">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">T</div>
+      <div class="brand-text">
+        <strong>GPT Team Manager</strong>
+        <span class="brand-sub">全员皆 Owner · 仅保留防踢锁 · 换2FA接码 · Codex 凭证矩阵与额度监控</span>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="workbench">全员账号池</button>
+      <button class="tab" data-tab="mothers">工作空间池 <span id="tabMotherCnt" class="nav-cnt">0</span></button>
+      <button class="tab" data-tab="settings">自动引擎与配置</button>
+    </nav>
+    <div class="topbar-right">
+      <button id="autoManageBadge" class="pill muted" style="cursor:pointer" type="button" title="点击一键开启/关闭后台自动巡检（同步空间、全员升Owner、跨空间补位、清理异常）"><span class="dot"></span>自动管理: 关</button>
+      <span id="smsBadge" class="pill muted"><span class="dot"></span>接码机</span>
+      <span id="sub2Badge" class="pill muted"><span class="dot"></span>Sub2API</span>
+      <span id="proxyBadge" class="pill muted" style="cursor:pointer" title="点击查看智能代理路由与节点健康"><span class="dot"></span>智能路由</span>
+      <span id="sseBadge" class="pill"><span class="dot"></span>连接中</span>
+      {% if auth_enabled %}
+      <form method="post" action="/logout" style="margin:0"><button class="btn ghost sm" type="submit">退出</button></form>
+      {% endif %}
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== TAB 1: WORKBENCH ==================== -->
+    <section id="tab-workbench" class="tab-panel active">
+      <!-- Protected Workspace & Mother Pool Strip -->
+      <div class="card mothers-card">
+        <div class="mothers-head">
+          <div class="mothers-title">
+            <strong>🛡️ 工作空间池（按 Workspace ID 统一调度 · 全员 Owner 无母子之分，仅防踢锁受保护）</strong>
+            <span id="wsStripSummary" class="muted-note">工作空间 0 个 · 登录入口 0 个 · 真实空余席位 0（点击下方空间卡片可筛选该空间账号）</span>
+          </div>
+          <div class="mothers-actions">
+            <button id="btnGoMothersTab" class="btn sm">📋 管理工作空间</button>
+            <button id="btnSyncMothers" class="btn sm cyan">🔄 同步全部空间</button>
+            <button id="btnOpenMotherModal" class="btn sm">+ 添加空间入口</button>
+          </div>
+        </div>
+        <div id="mothersGrid" class="ws-compact-grid"></div>
+      </div>
+
+      <!-- Stage Filter Strip -->
+      <div class="stage-strip">
+        <div class="stage-flow">
+          <button class="stage-card active" data-filter="all">
+            <div class="stage-card-top">
+              <span class="stage-num">全部账号</span>
+              <strong id="cntAll" class="stage-count">0</strong>
+            </div>
+            <div class="stage-sub">已换2FA <b id="cntRebindDone">0</b> · 有OAuth <b id="cntHasOAuthSub">0</b></div>
+          </button>
+
+          <button class="stage-card" data-filter="needs_login">
+            <div class="stage-card-top">
+              <span class="stage-num">① 待登录查席位</span>
+              <strong id="cntNeedsLogin" class="stage-count amber">0</strong>
+            </div>
+            <div class="stage-sub">默认不换2FA · 探测账号自有席位</div>
+          </button>
+
+          <button class="stage-card" data-filter="needs_team">
+            <div class="stage-card-top">
+              <span class="stage-num">② 待入空间 / 拉满</span>
+              <strong id="cntNeedsTeam" class="stage-count cyan-text">0</strong>
+            </div>
+            <div class="stage-sub">互相拉满席位 → 全员升 Owner</div>
+          </button>
+
+          <button class="stage-card" data-filter="needs_sms">
+            <div class="stage-card-top">
+              <span class="stage-num">③ 待接码拿凭证</span>
+              <strong id="cntNeedsSms" class="stage-count purple">0</strong>
+            </div>
+            <div class="stage-sub">拉满后再接码拿 Codex OAuth</div>
+          </button>
+
+          <button class="stage-card" data-filter="ready_owner">
+            <div class="stage-card-top">
+              <span class="stage-num">④ 已就绪 · 全员 Owner</span>
+              <strong id="cntReadyOwner" class="stage-count good">0</strong>
+            </div>
+            <div class="stage-sub">已测额度 <b id="cntQuotaDone">0</b> · 已推Sub2 <b id="cntSub2Done">0</b></div>
+          </button>
+        </div>
+
+        <div class="stage-side-pills">
+          <button class="pill filter stage-side-btn" data-filter="has_oauth">已有 OAuth <b id="cntHasOAuth">0</b></button>
+          <button class="pill filter stage-side-btn" data-filter="quota_checked" title="按「每个账号 × 加入付费空间数」求和：已测且可用的席位额度数 / 总活跃付费席位数">可用 Codex 额度 <b id="cntQuotaAvailable">0</b>/<span id="cntQuotaTotalSeats">0</span></button>
+          <button class="pill filter stage-side-btn" data-filter="sub2_uploaded">已传 Sub2API <b id="cntSub2Uploaded">0</b></button>
+          <button class="pill filter stage-side-btn" data-filter="unexported">未导出 <b id="cntUnexported">0</b></button>
+          <button class="pill filter stage-side-btn" data-filter="failed">执行异常 <b id="cntFailed">0</b></button>
+        </div>
+      </div>
+
+      <!-- Unified Action Bar -->
+      <div class="card action-bar-card">
+        <div class="action-bar-row">
+          <div class="action-bar-left">
+            <button id="btnReconcileFull" class="btn primary" title="5阶段全自动席位最大化收敛：① 探活查席位(不换2FA) → ② 中转号换血退位 → ③ 产能号拉满空位 → ④ 接码取全凭证 → ⑤ 测全额度">🚀 一键最大化</button>
+            <button id="btnOpenImportModal" class="btn">+ 导入账号</button>
+            <button id="btnMatrixQuota" class="btn cyan" data-matrix-mode="quota" title="刷新所有付费空间席位的 5h / 7d 实时 Codex 额度">📊 测全额度</button>
+            <button id="btnOpenExportModal" class="btn">📦 导出凭证</button>
+            <button id="btnStepSub2" class="btn amber">🚀 推 Sub2API</button>
+            <label class="inline-check" title="开启后探活阶段会先换绑新2FA（默认关闭，推荐保持关闭防风控）">
+              <input type="checkbox" id="chkAutoRebind2fa"> <span>顺便换2FA</span>
+            </label>
+            <label class="inline-check" title="开启后同一产能号可同时加入多个不同空间，最大化 Codex 凭证总数">
+              <input type="checkbox" id="chkAllowCrossJoin" checked> <span>跨空间最大化</span>
+            </label>
+            <label class="inline-check" title="勾选后：一键最大化、全流程、取全空间凭证完成时自动推送新凭证到 Sub2API">
+              <input type="checkbox" id="chkAutoSub2"> <span>自动推 Sub2API</span>
+            </label>
+            <select id="targetMotherSelect" hidden><option value="auto">auto</option></select>
+          </div>
+
+          <div class="action-bar-right">
+            <label class="inline-field">
+              <span>并发</span>
+              <input id="batchConcurrency" type="number" min="1" max="64" value="3">
+            </label>
+            <label class="inline-field">
+              <span>重试</span>
+              <input id="batchRetry" type="number" min="0" max="5" value="2">
+            </label>
+            <button id="btnStopMatrix" class="btn sm danger" hidden>⛔ 停止收敛</button>
+            <button id="btnStopBatch" class="btn danger sm" hidden>⛔ 停止 (<span id="batchProgress">0/0</span>)</button>
+            <span id="matrixStatusPill" class="pill muted"><span class="dot"></span>引擎空闲</span>
+          </div>
+        </div>
+
+        <div class="action-bar-row secondary-row">
+          <div class="step-btn-group">
+            <span class="group-label">分步工具：</span>
+            <button class="btn sm" data-matrix-mode="discover_group">🔍 仅探活查席位</button>
+            <button class="btn sm cyan" data-matrix-mode="handover" title="对无法接码的带空间中转号：先拉已接码产能号升 Owner 接管，再自行退位腾坑">🔄 换血退位</button>
+            <button class="btn sm cyan" data-matrix-mode="fill_seats">🧩 拉满空位</button>
+            <button class="btn sm purple-btn" data-matrix-mode="harvest">🔑 取全空间凭证</button>
+            <button id="btnStepRebind" class="btn sm">🔒 仅换 2FA</button>
+            <button id="btnCleanDead" class="btn sm danger" title="安全踢出并清理所有非受保护废号（自动保留空间最后入口）">🧹 清理废号</button>
+          </div>
+          <div class="tool-btn-group">
+            <select id="workspaceFilterSelect" class="filter-select" title="按工作空间筛选账号">
+              <option value="">全部工作空间</option>
+            </select>
+            <input id="searchInput" class="search-input" type="search" placeholder="搜索邮箱 / Workspace ID / 备注...">
+            <button id="btnProtectSelected" class="btn sm" hidden>🔒 锁定防踢</button>
+            <button id="btnUnprotectSelected" class="btn sm ghost" hidden>🔓 解除锁定</button>
+            <button id="btnDeleteSelected" class="btn sm danger" hidden>删除已选 (<span id="selCountDel">0</span>)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Unified Owner Pool & Codex Matrix Table -->
+      <div class="card table-card">
+        <div class="table-meta-bar">
+          <div class="meta-left" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <div class="view-switch view-mode-switch" title="切换主视图">
+              <button class="pill filter cview-btn active" data-cview="accounts" data-view-tab="accounts">👤 账号池</button>
+              <button class="pill filter cview-btn" data-cview="matrix" data-view-tab="matrix">⚡ 凭证矩阵 <b id="cntMatrixBadge">0</b></button>
+            </div>
+            <div id="accountCategoryBar" class="view-switch category-switch" title="按账号角色与状态筛选">
+              <button class="pill filter cat-btn active" data-pool-filter="all">全部</button>
+              <button class="pill filter cat-btn" data-pool-filter="worker">🟢 产能号 <b id="cntWorkerPool">0</b></button>
+              <button class="pill filter cat-btn" data-pool-filter="donor">🟠 中转号 <b id="cntDonorPool">0</b></button>
+              <button class="pill filter cat-btn" data-pool-filter="pending">🟡 待探测 <b id="cntPendingPool">0</b></button>
+              <button class="pill filter cat-btn" data-pool-filter="dead">🔴 废号 <b id="cntDeadPool">0</b></button>
+              <span class="switch-divider"></span>
+              <button class="pill filter cat-btn" data-pool-filter="needs_team" title="尚未加入任何工作空间">⏳ 待入空间</button>
+              <button class="pill filter cat-btn" data-pool-filter="unexported" title="已有凭证但尚未导出">📦 未导出</button>
+              <button class="pill filter cat-btn" data-pool-filter="failed" title="最近执行失败">⚠️ 异常</button>
+            </div>
+            <span id="tableCountText">共 0 个账号</span>
+            <span id="selectedHint" class="selected-hint" hidden>· 已勾选 <b id="selCountText">0</b> 个</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px">
+            <div id="matrixToolbarBtns" style="display:flex;gap:6px" hidden>
+              <button class="btn xs" data-matrix-mode="quota">📊 测全矩阵额度</button>
+              <button id="btnExportMatrix" class="btn xs">📦 导出矩阵 JSON</button>
+              <button id="btnPushMatrixSub2" class="btn xs amber">🚀 矩阵推 Sub2API</button>
+            </div>
+            <div id="batchBanner" class="batch-banner" hidden>
+              <span class="spin-dot"></span>
+              <span id="batchBannerText">批量任务运行中...</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="selectionActionBar" class="selection-action-bar" hidden>
+          <span class="sel-bar-label">已勾选 <b id="selBarCount">0</b> 个账号，仅对已选执行：</span>
+          <div class="sel-bar-btns">
+            <button class="btn xs primary" data-sel-batch="pipeline" title="仅对已选账号执行完整流程（默认不换2FA）：探活查席位→入空间升Owner→接码→测额度">▶ 全流程</button>
+            <button class="btn xs" data-sel-matrix="discover_group" title="仅对已选账号做 Web 登录并探测自带空间">🔍 探活查席位</button>
+            <button class="btn xs cyan" data-sel-matrix="fill_seats" title="仅把已选账号拉入当前空余席位并升为 Owner">🧩 拉入空位升Owner</button>
+            <button class="btn xs" data-sel-batch="sms" title="仅对已选账号走接码机获取 Codex OAuth">📱 仅接码拿凭证</button>
+            <button class="btn xs purple-btn" data-sel-matrix="harvest" title="仅对已选账号拉取所有所属空间的 OAuth 凭证">🔑 取全空间凭证</button>
+            <button class="btn xs" data-sel-matrix="quota" title="仅检测已选账号所有空间的 5h/7d 额度">📊 测额度</button>
+            <button class="btn xs" data-sel-batch="rebind" title="仅对已选账号换绑 2FA">🔒 仅换 2FA</button>
+            <button class="btn xs amber" data-sel-batch="push_sub2" title="仅把已选账号推送到 Sub2API">🚀 推 Sub2</button>
+            <button id="btnSelKick" class="btn xs danger" title="将已选的非受保护账号从所属 Team 席位踢出">🚫 踢席位</button>
+            <button id="btnSelClear" class="btn xs ghost" title="清空勾选">✕ 取消</button>
+          </div>
+        </div>
+
+        <div id="accountsTableWrap" class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width:36px"><input id="chkSelectAll" type="checkbox" title="全选当前列表"></th>
+                <th>账号邮箱 / 保护锁与标签</th>
+                <th>加入空间与全员 Owner</th>
+                <th>Codex 额度 (按空间 5h / 7d)</th>
+                <th>状态 / 实时进度</th>
+                <th style="width:295px;text-align:right">操作</th>
+              </tr>
+            </thead>
+            <tbody id="accountsTbody">
+              <tr><td colspan="6" class="empty-cell">加载中...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div id="matrixTableWrap" class="table-wrap" hidden>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width:36px"><input id="chkSelectAllMatrix" type="checkbox" title="全选当前矩阵凭证"></th>
+                <th>账号邮箱 / 角色</th>
+                <th>所属工作空间 (Workspace ID)</th>
+                <th>Codex 额度 (5h / 7d)</th>
+                <th>席位状态 / Sub2API</th>
+                <th style="width:255px;text-align:right">操作</th>
+              </tr>
+            </thead>
+            <tbody id="matrixTbody">
+              <tr><td colspan="6" class="empty-cell">暂无矩阵凭证，请先点击「🚀 一键最大化凭证」</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: WORKSPACES & MOTHERS LIST ==================== -->
+    <section id="tab-mothers" class="tab-panel">
+      <div class="stats-grid">
+        <div class="stat-card">
+          <span class="stat-label">工作空间总数</span>
+          <strong id="mStatTotal">0</strong>
+          <span class="muted-note">空间入口 <b id="mStatMothers">0</b> · 防踢锁定 <b id="mStatProtected">0</b> · 启用 <b id="mStatEnabled">0</b></span>
+        </div>
+        <div class="stat-card good">
+          <span class="stat-label">真实可用空余席位</span>
+          <strong id="mStatFree">0</strong>
+          <span class="muted-note">总席位 <b id="mStatEntitled">0</b> · 已用 <b id="mStatUsed">0</b> · 待接 <b id="mStatPending">0</b>（已按空间去重）</span>
+        </div>
+        <div class="stat-card warn">
+          <span class="stat-label">待升 Owner 成员</span>
+          <strong id="mStatNonOwner">0</strong>
+          <span class="muted-note">按空间自动 / 批量全员升 account-owner</span>
+        </div>
+        <div class="stat-card bad">
+          <span class="stat-label">Token 异常 / 过期入口</span>
+          <strong id="mStatErr">0</strong>
+          <span class="muted-note">同空间其他 Owner 入口自动故障转移</span>
+        </div>
+      </div>
+
+      <div class="card action-bar-card">
+        <div class="action-bar-row">
+          <div class="action-bar-left">
+            <button id="btnOpenMotherBatchImport" class="btn primary">+ 批量导入空间凭证</button>
+            <button id="btnOpenMotherModal2" class="btn">+ 添加单个空间入口</button>
+            <div class="view-switch">
+              <button class="pill filter mview-btn active" data-mview="grouped">📁 按 Workspace ID 分组</button>
+              <button class="pill filter mview-btn" data-mview="flat">🔑 按登录入口平铺</button>
+            </div>
+            <div class="stage-side-pills" style="margin-left:4px">
+              <button class="pill filter m-filter active" data-m-filter="all">全部</button>
+              <button class="pill filter m-filter" data-m-filter="has_free">有空位</button>
+              <button class="pill filter m-filter" data-m-filter="full">已满</button>
+              <button class="pill filter m-filter" data-m-filter="protected">受保护</button>
+              <button class="pill filter m-filter" data-m-filter="token_error">Token异常</button>
+            </div>
+          </div>
+          <div class="action-bar-right">
+            <input id="motherSearchInput" class="search-input" type="search" placeholder="搜索空间备注 / Workspace ID / 母号 / 邮箱...">
+          </div>
+        </div>
+
+        <div class="action-bar-row secondary-row">
+          <div class="step-btn-group">
+            <span class="group-label">批量管理（未勾选时同步/续期/升权作用于当前筛选全量）：</span>
+            <button class="btn sm cyan" data-mbatch="sync">🔄 批量同步</button>
+            <button class="btn sm amber" data-mbatch="login_or_refresh">🔑 批量登录/续期</button>
+            <button class="btn sm purple-btn" data-mbatch="promote_all">👑 批量全员升Owner</button>
+            <button class="btn sm" data-mbatch="enable">✅ 批量启用</button>
+            <button class="btn sm" data-mbatch="disable">⏸ 批量停用</button>
+            <button class="btn sm" data-mbatch="protect">🛡️ 批量锁定</button>
+            <button class="btn sm" data-mbatch="unprotect">🔓 批量解锁</button>
+            <button class="btn sm danger" data-mbatch="delete">🗑 删除已选(非保护)</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="workspacesGroupWrap" class="ws-group-list"></div>
+
+      <div id="mothersFlatWrap" class="card table-card" hidden>
+        <div class="table-meta-bar">
+          <div class="meta-left">
+            <span id="motherTableCount">共 0 个母号</span>
+            <span id="motherSelectedHint" class="selected-hint" hidden>· 已勾选 <b id="mSelCount">0</b> 个</span>
+          </div>
+          <span class="muted-note">提示：若不勾选母号，点击「同步 / 续期 / 升Owner」默认作用于当前筛选下全部母号</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width:36px"><input id="chkSelectAllMothers" type="checkbox" title="全选当前母号列表"></th>
+                <th>母号标识 / 邮箱 / 保护锁</th>
+                <th>所属空间 (Workspace ID / 备注)</th>
+                <th>空间席位余量</th>
+                <th>全员 Owner 状态</th>
+                <th>凭证 / 同步状态</th>
+                <th style="width:295px;text-align:right">操作</th>
+              </tr>
+            </thead>
+            <tbody id="mothersTbody">
+              <tr><td colspan="7" class="empty-cell">加载中...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: SETTINGS ==================== -->
+    <section id="tab-settings" class="tab-panel">
+      <!-- Auto-Manager Panel -->
+      <div class="card settings-card" style="margin-bottom:14px">
+        <div class="card-head">
+          <h3>🤖 自动管理后台巡检引擎（母号守卫 + 自动流水线）</h3>
+          <div style="display:flex;gap:8px;align-items:center">
+            <span id="autoManageSummaryPill" class="pill muted"><span class="dot"></span>待开启</span>
+            <button id="btnRunAutoOnce" class="btn sm cyan">▶ 立即巡检一次</button>
+          </div>
+        </div>
+        <div class="form-grid" style="grid-template-columns:190px 190px 1fr;margin-bottom:10px">
+          <label>
+            <span>巡检间隔 (秒，20..3600)</span>
+            <input id="cfgAutoInterval" type="number" min="20" max="3600" value="120">
+          </label>
+          <label>
+            <span>每轮子号自动入队上限</span>
+            <input id="cfgAutoBatchLimit" type="number" min="1" max="100" value="10">
+          </label>
+          <div style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted)">
+            <span>自动化规则开关</span>
+            <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:6px">
+              <label class="inline-check"><input id="cfgAutoEnabled" type="checkbox"> <span>启用定时巡检</span></label>
+              <label class="inline-check"><input id="cfgAutoMotherSync" type="checkbox" checked> <span>母号同步与续期</span></label>
+              <label class="inline-check"><input id="cfgAutoPromote" type="checkbox" checked> <span>非Owner自动升权</span></label>
+              <label class="inline-check"><input id="cfgAutoChildren" type="checkbox" checked> <span>自动推进待处理子号</span></label>
+              <label class="inline-check"><input id="cfgAutoSub2" type="checkbox"> <span>自动推送 Sub2API</span></label>
+              <label class="inline-check"><input id="cfgAutoMatrixMode" type="checkbox"> <span>自动矩阵模式（互加填满/取凭证/踢异常）</span></label>
+              <label class="inline-check"><input id="cfgAutoCrossJoin" type="checkbox" checked> <span>允许同号跨多空间最大化</span></label>
+              <label class="inline-check"><input id="cfgAutoRebind2fa" type="checkbox"> <span>流程默认先换绑2FA（建议关闭，避免触发邮箱风控）</span></label>
+              <label class="inline-check"><input id="cfgAutoKickQuota" type="checkbox"> <span>额度耗尽也自动踢出换号</span></label>
+            </div>
+          </div>
+        </div>
+        <pre id="autoManageEventsPre" class="code-box" style="max-height:150px">暂无自动巡检日志，开启「自动管理」或点击「立即巡检一次」查看</pre>
+      </div>
+
+      <div class="settings-grid">
+        <!-- SMS Receiver Config -->
+        <div class="card settings-card">
+          <div class="card-head">
+            <h3>📱 接码机联动配置 (codex接码机)</h3>
+            <button id="btnProbeSms" class="btn sm">测试连通性</button>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span>接码机服务地址 (SMS_API_BASE)</span>
+              <input id="cfgSmsBase" type="text" placeholder="http://127.0.0.1:5015">
+            </label>
+            <label>
+              <span>接码机访问密码 (SMS_AUTH_CODE，可选)</span>
+              <input id="cfgSmsAuth" type="password" placeholder="若接码机未开密码则留空">
+            </label>
+            <label>
+              <span>接码触发策略 (SMS_MODE)</span>
+              <select id="cfgSmsMode">
+                <option value="auto_on_phone">智能触发：先协议直拿，遇 add_phone 自动推接码机 (推荐)</option>
+                <option value="receiver_direct">全部直推：跳过试探，直接送往接码机验证</option>
+                <option value="protocol_only">仅纯协议：不调用接码机</option>
+              </select>
+            </label>
+            <label>
+              <span>接码等待超时 (秒)</span>
+              <input id="cfgSmsTimeout" type="number" min="20" max="900" value="180">
+            </label>
+          </div>
+        </div>
+
+        <!-- Sub2API Config -->
+        <div class="card settings-card">
+          <div class="card-head">
+            <h3>🚀 Sub2API 号池入库配置</h3>
+            <div style="display:flex;gap:6px">
+              <button id="btnLoadSub2Groups" class="btn sm">加载分组</button>
+              <button id="btnProbeSub2" class="btn sm">测试连通性</button>
+            </div>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span>Sub2API 管理地址 (SUB2API_API_BASE)</span>
+              <input id="cfgSub2Base" type="text" placeholder="https://your-sub2api.example.com">
+            </label>
+            <label>
+              <span>Admin API Key (SUB2API_API_KEY)</span>
+              <input id="cfgSub2Key" type="password" placeholder="admin api key">
+            </label>
+            <label>
+              <span>默认分配分组 ID (SUB2_GROUP_IDS，逗号分隔)</span>
+              <input id="cfgSub2Groups" type="text" placeholder="例如: 2,5">
+            </label>
+            <label>
+              <span>单号并发 / 权重 / proxy_key</span>
+              <div class="triple-input">
+                <input id="cfgSub2Conc" type="number" min="1" max="20" value="3" title="并发">
+                <input id="cfgSub2Prio" type="number" min="0" max="1000" value="50" title="权重">
+                <input id="cfgSub2ProxyKey" type="text" placeholder="proxy_key 可选">
+              </div>
+            </label>
+          </div>
+          <div id="sub2GroupsPreview" class="groups-preview"></div>
+        </div>
+
+        <!-- Mother & Concurrency Config -->
+        <div class="card settings-card">
+          <div class="card-head">
+            <h3>🛡️ 母号列表与调度参数</h3>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span>保留受保护母号名 (MOTHER_PROFILES，逗号分隔)</span>
+              <input id="cfgMotherProfiles" type="text" placeholder="main,alt2">
+            </label>
+            <label>
+              <span>默认并发数 / 失败代理切换重试次数</span>
+              <div class="double-input">
+                <input id="cfgMaxConc" type="number" min="1" max="64" value="3">
+                <input id="cfgRetryLimit" type="number" min="0" max="5" value="2">
+              </div>
+            </label>
+            <label>
+              <span>WebUI 登录密码 (留空则本机免密)</span>
+              <input id="cfgWebuiPass" type="password" placeholder="保持不变请留空">
+            </label>
+            <label>
+              <span>REST API Token (Bearer / X-API-Key)</span>
+              <input id="cfgApiToken" type="text" placeholder="可选，用于外部脚本调用 API">
+            </label>
+          </div>
+        </div>
+
+        <!-- Proxy Smart Router & Chain Config -->
+        <div class="card settings-card">
+          <div class="card-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <h3>🌐 智能代理路由与多口代理链（CF 403 自动冷却 · 节点测速）</h3>
+              <span id="proxyHealthBadge" class="pill muted"><span class="dot"></span>代理池检测中</span>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button id="btnChainProbe" class="btn sm cyan" title="并发探测 chatgpt.com/auth/login 与 auth.openai.com/oauth/authorize，自动将 403 CF 脏出口打入冷却">探活测速（踢除 CF 脏 IP）</button>
+              <button id="btnChainReset" class="btn sm">重置冷却</button>
+              <button id="btnChainStart" class="btn sm primary">保存并启动链</button>
+              <button id="btnChainStop" class="btn sm danger">停止链</button>
+            </div>
+          </div>
+          <div class="form-grid">
+            <label>
+              <span>前置代理 (Clash/Mihomo First Hop)</span>
+              <input id="cfgChainFirstHop" type="text" placeholder="http://127.0.0.1:7897">
+            </label>
+            <label>
+              <span>起始本地端口 (base_port)</span>
+              <input id="cfgChainBasePort" type="number" value="31300">
+            </label>
+            <label class="full-span">
+              <span>上游动态住宅代理列表 (每行一条 host:port:user:pass 或 URL)</span>
+              <textarea id="cfgChainUpstreams" rows="4" placeholder="sp.ipipbright.net:1000:user:pass"></textarea>
+            </label>
+            <label class="full-span">
+              <span>本地代理池 (PROXY_POOL，智能路由按健康/冷却/LRU自动轮换)</span>
+              <textarea id="cfgProxyPool" rows="3" placeholder="http://127.0.0.1:31300"></textarea>
+            </label>
+          </div>
+          <div id="proxyNodesGrid" class="proxy-nodes-grid"></div>
+          <div id="proxyProbeBox" class="probe-box" hidden></div>
+        </div>
+      </div>
+
+      <div class="settings-footer">
+        <button id="btnSaveSettings" class="btn primary">💾 保存全部配置 (.env &amp; config)</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== MODALS ==================== -->
+  <!-- Import Child Modal -->
+  <div id="importModal" class="modal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>📥 导入子号 (邮箱----密码----2FA)</h3>
+        <button class="btn ghost sm modal-close" data-close="importModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label">默认分配目标母号</label>
+        <select id="importTargetMother" class="full-input">
+          <option value="auto">自动选择剩余空位最多的母号</option>
+        </select>
+        <label class="field-label" style="margin-top:10px">账号列表（每行一个：<code>email----password----2FA</code>）</label>
+        <textarea id="importTextarea" class="mono-textarea" rows="9" placeholder="alice@example.com----Pass123----JBSWY3DPEHPK3PXP"></textarea>
+        <label class="inline-check" style="margin-top:8px">
+          <input id="importOverwrite" type="checkbox" checked> <span>已存在同邮箱时更新密码与 2FA 密钥</span>
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost modal-close" data-close="importModal">取消</button>
+        <button id="btnDoImport" class="btn primary">确认导入</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Batch Import Mothers Modal -->
+  <div id="motherBatchImportModal" class="modal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>📥 批量导入母号</h3>
+        <button class="btn ghost sm modal-close" data-close="motherBatchImportModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="muted-note" style="margin-bottom:8px">
+          支持每行一条，自动识别以下格式：<br>
+          1) <code>邮箱----密码----2FA</code><br>
+          2) <code>标识名----邮箱----密码----2FA</code><br>
+          3) <code>标识名----邮箱----WorkspaceID----Bearer Token</code>
+        </div>
+        <textarea id="motherImportTextarea" class="mono-textarea" rows="8" placeholder="m3----owner3@example.com----Pass123----JBSWY3DPEHPK3PXP"></textarea>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px">
+          <label class="inline-check"><input id="mImportProtected" type="checkbox"> <span>设为受保护母号（锁定防删除/防踢）</span></label>
+          <label class="inline-check"><input id="mImportAutoLogin" type="checkbox" checked> <span>导入后立即并发登录/同步席位</span></label>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost modal-close" data-close="motherBatchImportModal">取消</button>
+        <button id="btnDoImportMothers" class="btn primary">确认导入母号</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mother Config Modal -->
+  <div id="motherConfigModal" class="modal" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>🛡️ 添加 / 更新受保护母号</h3>
+        <button class="btn ghost sm modal-close" data-close="motherConfigModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid single-col">
+          <label><span>母号标识名 (如 main / alt2 / m3)</span><input id="mCfgProfile" type="text" placeholder="main"></label>
+          <label><span>母号邮箱</span><input id="mCfgEmail" type="email" placeholder="owner@example.com"></label>
+          <label><span>Team Workspace ID (account_id)</span><input id="mCfgAccountId" type="text" placeholder="uuid"></label>
+          <label><span>工作空间备注名 (可选，同 Workspace ID 共用)</span><input id="mCfgWsAlias" type="text" placeholder="如 WS-01 美区主力"></label>
+          <label><span>Authorization Bearer Token</span><textarea id="mCfgAuth" rows="3" placeholder="Bearer eyJ..."></textarea></label>
+          <label><span>Session Cookie Token (可选，用于 1 秒免密续期)</span><textarea id="mCfgSess" rows="2" placeholder="__Secure-next-auth.session-token"></textarea></label>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost modal-close" data-close="motherConfigModal">取消</button>
+        <button id="btnSaveMother" class="btn primary">保存母号（自动锁定保护）</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mother Members Modal -->
+  <div id="motherMembersModal" class="modal" hidden>
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h3 id="mMembersTitle">👥 母号成员列表</h3>
+        <button class="btn ghost sm modal-close" data-close="motherMembersModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="mMembersSummary" class="members-summary"></div>
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
+          <select id="mInvitePoolSelect" class="filter-select" style="min-width:220px;flex:1" title="从账号池选择尚未加入该空间的账号">
+            <option value="">选择池内账号快速拉入...</option>
+          </select>
+          <input id="mInviteEmailInput" type="email" class="search-input" style="min-width:210px;flex:1" placeholder="或手动输入任意邮箱邀请...">
+          <button id="btnModalInviteMember" class="btn primary sm">➕ 拉入并升Owner</button>
+        </div>
+        <div class="table-wrap" style="max-height:360px;overflow:auto">
+          <table class="data-table compact">
+            <thead>
+              <tr><th>邮箱 / 名称</th><th>号池归属</th><th>角色</th><th>状态 / 保护</th><th style="text-align:right">操作</th></tr>
+            </thead>
+            <tbody id="mMembersTbody"></tbody>
+          </table>
+        </div>
+        <div id="mPendingInvitesBox" style="margin-top:10px" hidden>
+          <div class="muted-note" style="margin-bottom:4px">待接受邀请（Pending Invites）</div>
+          <div id="mPendingInvitesList" class="sub-tags"></div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button id="btnModalClearInvites" class="btn amber sm">🧹 清理待接邀请</button>
+        <button id="btnModalPromoteAll" class="btn cyan sm">👑 一键全员升为 Owner</button>
+        <button class="btn ghost modal-close" data-close="motherMembersModal">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Reveal & Live 2FA + Codex Credential Modal -->
+  <div id="revealModal" class="modal" hidden>
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h3 id="revealTitle">🔑 凭证素材与实时 2FA</h3>
+        <button class="btn ghost sm modal-close" data-close="revealModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="totp-box">
+          <div>
+            <div class="muted-note">当前实时 2FA 验证码（30 秒自动倒计时）</div>
+            <div class="totp-code-row">
+              <strong id="revealTotpCode" class="totp-digits">------</strong>
+              <span id="revealTotpRemain" class="pill warn">剩余 --s</span>
+            </div>
+          </div>
+          <div class="totp-bar-wrap"><div id="revealTotpBar" class="totp-bar"></div></div>
+          <div class="copy-strip">
+            <button id="btnCopyTotpCode" class="btn primary sm">复制 2FA 码</button>
+            <button id="btnCopyLine" class="btn sm cyan">复制 账密2FA</button>
+            <button id="btnCopyAuthJson" class="btn sm">复制 Codex auth.json</button>
+            <button id="btnCopySub2Json" class="btn sm">复制 Sub2API JSON</button>
+            <button id="btnCopyRt" class="btn sm">复制 refresh_token</button>
+          </div>
+        </div>
+
+        <div class="reveal-grid">
+          <div>
+            <div class="field-label">当前账密与 2FA 密钥</div>
+            <pre id="revealMaterialPre" class="code-box"></pre>
+          </div>
+          <div>
+            <div class="field-label">Codex OAuth auth.json 预览</div>
+            <pre id="revealOAuthPre" class="code-box"></pre>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button id="btnDownloadSingleAuth" class="btn cyan">⬇ 下载单个 auth.json</button>
+        <button class="btn ghost modal-close" data-close="revealModal">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Export Modal -->
+  <div id="exportModal" class="modal" hidden>
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h3>📦 批量 / 单选导出 Codex 凭证与账号资产</h3>
+        <button class="btn ghost sm modal-close" data-close="exportModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="export-controls">
+          <label>
+            <span>导出格式</span>
+            <select id="expFormat">
+              <option value="codex_auth">Codex auth.json Bundle</option>
+              <option value="sub2api">Sub2API 导入包 (sub2api-data)</option>
+              <option value="refresh_tokens">Refresh Token 列表 (每行一条)</option>
+              <option value="credentials">账密 2FA (email----pass----2fa)</option>
+              <option value="csv">完整资产与 Codex 额度对账单 (.csv)</option>
+            </select>
+          </label>
+          <label>
+            <span>导出范围</span>
+            <select id="expScope">
+              <option value="selected">仅已勾选子号</option>
+              <option value="unexported">仅未导出且已有 OAuth</option>
+              <option value="ready_owner">已入 Team · 全员 Owner</option>
+              <option value="current">当前表格筛选结果</option>
+              <option value="all">全部子号</option>
+            </select>
+          </label>
+          <label class="inline-check" style="align-self:flex-end;margin-bottom:6px">
+            <input id="expMarkCount" type="checkbox" checked> <span>标记为已导出 (+1)</span>
+          </label>
+          <button id="btnGenerateExport" class="btn primary sm" style="align-self:flex-end">生成导出内容</button>
+        </div>
+        <pre id="exportPreviewPre" class="code-box tall" placeholder="点击「生成导出内容」预览..."></pre>
+      </div>
+      <div class="modal-foot">
+        <span id="exportMetaInfo" class="muted-note" style="margin-right:auto"></span>
+        <button id="btnCopyExport" class="btn cyan">📋 一键复制</button>
+        <button id="btnDownloadExport" class="btn primary">⬇ 下载文件</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Logs Modal -->
+  <div id="logsModal" class="modal" hidden>
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h3 id="logsTitle">📜 执行日志</h3>
+        <button class="btn ghost sm modal-close" data-close="logsModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <pre id="logsPre" class="code-box tall"></pre>
+      </div>
+      <div class="modal-foot">
+        <button id="btnClearLogs" class="btn danger sm" style="margin-right:auto">清空日志</button>
+        <button class="btn ghost modal-close" data-close="logsModal">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Reusable In-Page Confirm / Prompt Dialog (replaces browser confirm/prompt) -->
+  <div id="uiDialogModal" class="modal" style="z-index:95" hidden>
+    <div class="modal-card" style="width:min(460px,95%)">
+      <div class="modal-head">
+        <h3 id="uiDialogTitle">确认操作</h3>
+        <button id="uiDialogClose" class="btn ghost sm" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="uiDialogMsg" style="font-size:13px;line-height:1.6;color:#e2e8f0;white-space:pre-wrap"></div>
+        <input id="uiDialogInput" type="text" class="search-input" style="width:100%;margin-top:12px" hidden>
+      </div>
+      <div class="modal-foot">
+        <button id="uiDialogCancel" class="btn ghost sm" type="button">取消</button>
+        <button id="uiDialogOk" class="btn primary sm" type="button">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/static/api.js?v=20261213_14"></script>
+  <script src="/static/app.js?v=20261213_25"></script>
+</body>
+</html>
