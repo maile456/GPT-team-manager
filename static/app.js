@@ -240,10 +240,6 @@
       return renderQuotaCellHtml(a, "未测额度");
     }
     const isSeatProbed = (c) => Boolean(c.quota_ok || (c.quota_5h_pct !== null && c.quota_5h_pct !== undefined));
-    if (creds.length === 1) {
-      const c = creds[0];
-      return isSeatProbed(c) ? renderQuotaCellHtml(c, "未测额度") : renderQuotaCellHtml(a, "1空间待测");
-    }
     const wsMap = new Map((state.workspaces || []).map((w) => [w.account_id, w]));
     return `<div class="multi-quota-list">${creds
       .map((c) => {
