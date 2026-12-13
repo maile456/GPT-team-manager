@@ -481,7 +481,7 @@
           <td>
             <div class="row-actions">
               <button class="btn xs primary" data-act="single-pipeline" data-id="${esc(a.id)}" title="执行单号全流程（默认不换2FA）：探活查席位→入空间升Owner→接码→测额度">▶ 全流程</button>
-              <button class="btn xs cyan" data-act="reveal" data-id="${esc(a.id)}" title="查看账密、2FA 与各空间 OAuth 凭证">🔑 凭证</button>
+              <button class="btn xs cyan" data-act="reveal" data-id="${esc(a.id)}" title="查看账密、2FA 素材、实时验证码与各空间 OAuth 凭证">🔑 素材/凭证</button>
               <button class="btn xs" data-act="single-quota" data-id="${esc(a.id)}" title="实时检测该账号所有空间的 Codex 5h/7d 额度">📊 额度</button>
               <button class="btn xs" data-act="logs" data-id="${esc(a.id)}" title="查看该账号实时执行日志">📜 日志</button>
               <button class="btn xs amber" data-act="single-sub2" data-id="${esc(a.id)}" title="上传当前账号 OAuth 凭证到 Sub2API">🚀 推Sub2</button>
@@ -1969,6 +1969,73 @@
     });
 
     // Export modal
+    async function openMaterialsPreview(explicitIds = null) {
+      const ids = explicitIds !== null ? explicitIds : Array.from(state.selectedIds || []);
+      if ($("#expFormat")) $("#expFormat").value = "credentials";
+      if ($("#expScope")) $("#expScope").value = ids.length ? "selected" : state.filter || "all";
+      if ($("#expMarkExported")) $("#expMarkExported").checked = false;
+      $("#exportModal").hidden = false;
+      try {
+        const res = await api("/api/export/bundle", {
+          method: "POST",
+          body: {
+            format: "credentials",
+            filter: state.filter || "all",
+            workspace_id: state.workspaceFilter || "",
+            ids,
+            mark_exported: false,
+          },
+        });
+        state.exportBundle = res;
+        $("#exportPreview").textContent = res.content || "当前筛选下暂无包含账密与 2FA 的账号素材";
+        showToast(`已加载 ${res.count || 0} 条账号素材（邮箱----密码----2FA）`);
+      } catch (err) {
+        showToast(err.message, "err");
+      }
+    }
+
+    async function quickExportMaterials(explicitIds = null) {
+      const ids = explicitIds !== null ? explicitIds : Array.from(state.selectedIds || []);
+      try {
+        const res = await api("/api/export/bundle", {
+          method: "POST",
+          body: {
+            format: "credentials",
+            filter: state.filter || "all",
+            workspace_id: state.workspaceFilter || "",
+            ids,
+            mark_exported: false,
+          },
+        });
+        if (!res.content || !res.count) {
+          return showToast("当前筛选下暂无可导出的账号素材", "err");
+        }
+        const blob = new Blob([res.content], { type: res.mime || "text/plain; charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = res.filename || `accounts-2fa-${res.count}.txt`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        try {
+          await navigator.clipboard.writeText(res.content);
+          showToast(`已导出 ${res.count} 条账号素材（已下载文件并复制到剪贴板）`);
+        } catch (_) {
+          showToast(`已下载 ${res.count} 条账号素材文件 (${a.download})`);
+        }
+      } catch (err) {
+        showToast(err.message, "err");
+      }
+    }
+
+    $("#btnViewMaterials")?.addEventListener("click", () => openMaterialsPreview(null));
+    $("#btnQuickExportMaterials")?.addEventListener("click", () => quickExportMaterials(null));
+    $("#btnSelExportMaterials")?.addEventListener("click", () => {
+      const ids = Array.from(state.selectedIds || []);
+      if (!ids.length) return showToast("请先勾选账号", "err");
+      quickExportMaterials(ids);
+    });
+
     $("#btnOpenExportModal")?.addEventListener("click", () => {
       if (state.selectedIds.size > 0) $("#expScope").value = "selected";
       $("#exportModal").hidden = false;

@@ -991,13 +991,14 @@ def create_app(
         body = request.get_json(silent=True) or {}
         fmt = str(body.get("format") or "codex_auth").strip().lower()
         flt = str(body.get("filter") or "all").strip().lower()
+        ws = str(body.get("workspace_id") or "").strip()
         ids = [str(i).strip() for i in (body.get("ids") or []) if str(i).strip()]
         mark = bool(body.get("mark_exported", True))
 
         rows = (
             store.list_accounts_by_ids(ids, include_secrets=True)
             if ids
-            else store.list_accounts(filter_mode=flt, limit=2000, include_secrets=True)
+            else store.list_accounts(filter_mode=flt, workspace_id=ws, limit=2000, include_secrets=True)
         )
         cfg = runner.sub2_config()
 

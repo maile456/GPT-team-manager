@@ -112,6 +112,8 @@
             <button id="btnOpenImportModal" class="btn">+ 导入账号</button>
             <button id="btnMatrixQuota" class="btn cyan" data-matrix-mode="quota" title="刷新所有付费空间席位的 5h / 7d 实时 Codex 额度">📊 测全额度</button>
             <button id="btnOpenExportModal" class="btn">📦 导出凭证</button>
+            <button id="btnViewMaterials" class="btn" title="一键预览并复制当前列表/已选账号的 邮箱----密码----2FA 素材">📋 查看素材</button>
+            <button id="btnQuickExportMaterials" class="btn cyan" title="一键下载当前列表/已选账号的 邮箱----密码----2FA 文本文件">⬇ 导出素材</button>
             <button id="btnStepSub2" class="btn amber">🚀 推 Sub2API</button>
             <label class="inline-check" title="开启后探活阶段会先换绑新2FA（默认关闭，推荐保持关闭防风控）">
               <input type="checkbox" id="chkAutoRebind2fa"> <span>顺便换2FA</span>
@@ -208,6 +210,7 @@
             <button class="btn xs" data-sel-matrix="quota" title="仅检测已选账号所有空间的 5h/7d 额度">📊 测额度</button>
             <button class="btn xs" data-sel-batch="rebind" title="仅对已选账号换绑 2FA">🔒 仅换 2FA</button>
             <button class="btn xs amber" data-sel-batch="push_sub2" title="仅把已选账号推送到 Sub2API">🚀 推 Sub2</button>
+            <button id="btnSelExportMaterials" class="btn xs cyan" title="一键复制并下载已选账号的 邮箱----密码----2FA 素材">📋 导素材</button>
             <button id="btnSelKick" class="btn xs danger" title="将已选的非受保护账号从所属 Team 席位踢出">🚫 踢席位</button>
             <button id="btnSelClear" class="btn xs ghost" title="清空勾选">✕ 取消</button>
           </div>
@@ -757,6 +760,6 @@
 
   <div id="toast" class="toast" hidden></div>
   <script src="/static/api.js?v=20261213_14"></script>
-  <script src="/static/app.js?v=20261213_25"></script>
+  <script src="/static/app.js?v=20261213_26"></script>
 </body>
 </html>
