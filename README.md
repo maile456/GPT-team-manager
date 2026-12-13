@@ -135,6 +135,37 @@ GPT-team-manager/
 
 ---
 
+## 对接接码机（codex-auto-sms-receiver）
+
+本项目原生对接开源接码机 [**codex-auto-sms-receiver**](https://github.com/maile456/codex-auto-sms-receiver)——当账号首次获取 Codex OAuth 触发 OpenAI 手机验证（`add_phone`）时，会自动将账号推送至接码机完成手机接码并取回 `access_token / refresh_token`。
+
+### 1. 部署并启动接码机
+按 [codex-auto-sms-receiver](https://github.com/maile456/codex-auto-sms-receiver) 文档完成部署（默认监听 `5015` 端口，推荐与本项目部署在同一台服务器，通过内网 `http://127.0.0.1:5015` 通信）。
+
+### 2. 配置对接参数（任选 `.env` 或 WebUI 配置页）
+
+**方式一：编辑 `.env`**
+```env
+# 接码机 HTTP 服务地址（同机部署直接填 127.0.0.1:5015；跨机填对应 IP:端口）
+SMS_API_BASE=http://127.0.0.1:5015
+# 接码机鉴权码（如果接码机开启了认证，填对应的 AUTH_CODE；未开启则留空）
+SMS_AUTH_CODE=
+# 触发模式：
+#   auto_on_phone（推荐）：先走纯协议 OAuth，仅遇手机验证(add_phone)时自动转接码机
+#   always：每次拿凭证直接走接码机
+#   disabled：关闭接码机，仅走纯协议
+SMS_MODE=auto_on_phone
+# 单次等待接码完成超时时间（秒）
+SMS_TIMEOUT=180
+```
+
+**方式二：WebUI 可视化配置**
+1. 打开顶部标签 **`自动引擎与配置`** → 找到 **「📱 接码机桥接配置」** 卡片；
+2. 填入 **接码机地址（`SMS_API_BASE`）**、**鉴权码（`SMS_AUTH_CODE`）**，触发策略选 **`仅遇手机验证触发 (auto_on_phone)`**；
+3. 点击 **`测试接码机连通`**，确认返回在线后点击 **`保存配置`**，顶部状态栏会显示绿灯 **`接码机已配`**。
+
+---
+
 ## 运行测试
 
 ```bash
@@ -165,8 +196,9 @@ WantedBy=multi-user.target
 
 ## 相关项目
 
+- [codex-auto-sms-receiver](https://github.com/maile456/codex-auto-sms-receiver) — OpenAI Codex 自动手机接码与 OAuth 取证服务（本项目原生对接）
 - [gpt-2fa-porter](https://github.com/maile456/gpt-2fa-porter) — OpenAI 账号 2FA 批量换绑工具
-- [sub2api-pool-healer](https://github.com/maile456/sub2api-pool-healer) — Sub2API 号池自动巡检与重登自愈工具
+- [sub2api-pool-healer](https://github.com/maile456/sub2api-pool-healer) — Sub2API 号池自动巡检、多空间建池与 401 重登自愈工具
 
 ---
 
