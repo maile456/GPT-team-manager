@@ -986,6 +986,39 @@ def create_app(
         return jsonify({"ok": True, "state": runner.stop()})
 
     # ==================== EXPORT ====================
+    @app.route("/api/accounts/materials", methods=["POST"])
+    def api_accounts_materials():
+        body = request.get_json(silent=True) or {}
+        flt = str(body.get("filter") or "all").strip().lower()
+        ws = str(body.get("workspace_id") or "").strip()
+        ids = [str(i).strip() for i in (body.get("ids") or []) if str(i).strip()]
+        rows = (
+            store.list_accounts_by_ids(ids, include_secrets=True)
+            if ids
+            else store.list_accounts(filter_mode=flt, workspace_id=ws, limit=2000, include_secrets=True, include_logs=False)
+        )
+        items: list[dict[str, Any]] = []
+        for r in rows:
+            em = str(r.get("email") or "").strip()
+            pw = str(r.get("password") or "").strip()
+            totp = str(r.get("totp_secret") or "").strip()
+            if not em:
+                continue
+            line = f"{em}----{pw}----{totp}" if (pw and totp) else (f"{em}----{pw}" if pw else em)
+            items.append(
+                {
+                    "id": r["id"],
+                    "email": em,
+                    "password": pw,
+                    "totp_secret": totp,
+                    "account_kind": str(r.get("account_kind") or "pending"),
+                    "team_account_id": str(r.get("team_account_id") or ""),
+                    "has_material": bool(pw and totp),
+                    "line": line,
+                }
+            )
+        return jsonify({"ok": True, "count": len(items), "items": items})
+
     @app.route("/api/export/bundle", methods=["POST"])
     def api_export_bundle():
         body = request.get_json(silent=True) or {}

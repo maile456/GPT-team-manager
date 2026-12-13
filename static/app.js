@@ -1969,30 +1969,136 @@
     });
 
     // Export modal
-    async function openMaterialsPreview(explicitIds = null) {
-      const ids = explicitIds !== null ? explicitIds : Array.from(state.selectedIds || []);
-      if ($("#expFormat")) $("#expFormat").value = "credentials";
-      if ($("#expScope")) $("#expScope").value = ids.length ? "selected" : state.filter || "all";
-      if ($("#expMarkExported")) $("#expMarkExported").checked = false;
-      $("#exportModal").hidden = false;
+    let matPanelItems = [];
+
+    function filteredMatItems() {
+      const q = String($("#matPanelSearch")?.value || "").trim().toLowerCase();
+      if (!q) return matPanelItems;
+      return matPanelItems.filter(
+        (it) =>
+          String(it.email || "").toLowerCase().includes(q) ||
+          String(it.team_account_id || "").toLowerCase().includes(q) ||
+          String(it.account_kind || "").toLowerCase().includes(q)
+      );
+    }
+
+    function renderMaterialsPanel() {
+      const items = filteredMatItems();
+      const tbody = $("#matPanelTbody");
+      const ta = $("#matPanelTextarea");
+      const cntEl = $("#matPanelCount");
+      if (cntEl) cntEl.textContent = `共 ${items.length} 条素材（完整账密2FA ${items.filter((x) => x.has_material).length} 条）`;
+      if (ta) ta.value = items.map((x) => x.line).join("\n");
+      if (!tbody) return;
+      if (!items.length) {
+        tbody.innerHTML = `<tr><td colspan="4" class="empty-cell">当前条件下暂无账号素材</td></tr>`;
+        return;
+      }
+      const kindMap = { worker: "🟢 产能号", donor: "🟠 中转号", pending: "🟡 待探测", dead: "🔴 废号" };
+      tbody.innerHTML = items
+        .map(
+          (it, idx) => `
+        <tr>
+          <td>
+            <div style="font-weight:600;font-size:12.5px">${esc(it.email)}</div>
+            <div class="muted-note" style="font-size:11px">${kindMap[it.account_kind] || it.account_kind}${it.team_account_id ? ` · ${esc(it.team_account_id.slice(0, 8))}` : ""}</div>
+          </td>
+          <td><code style="font-size:11.5px;user-select:all">${esc(it.password || "-")}</code></td>
+          <td><code style="font-size:11.5px;user-select:all">${esc(it.totp_secret || "-")}</code></td>
+          <td style="text-align:right;white-space:nowrap">
+            <button class="btn xs cyan" data-mat-copy="line" data-mat-idx="${idx}" title="复制 邮箱----密码----2FA">复制3段</button>
+            <button class="btn xs ghost" data-mat-copy="pw" data-mat-idx="${idx}" title="复制密码">密码</button>
+            <button class="btn xs ghost" data-mat-copy="totp" data-mat-idx="${idx}" title="复制 2FA 密钥">2FA</button>
+          </td>
+        </tr>`
+        )
+        .join("");
+    }
+
+    async function loadMaterialsPanel(scopeOverride = null) {
+      const sel = $("#matPanelScope");
+      if (scopeOverride && sel) sel.value = scopeOverride;
+      const scope = sel ? sel.value : "all";
+      const ids = scope === "selected" ? Array.from(state.selectedIds || []) : [];
+      if (scope === "selected" && !ids.length) {
+        matPanelItems = [];
+        renderMaterialsPanel();
+        return;
+      }
       try {
-        const res = await api("/api/export/bundle", {
+        const res = await api("/api/accounts/materials", {
           method: "POST",
           body: {
-            format: "credentials",
-            filter: state.filter || "all",
-            workspace_id: state.workspaceFilter || "",
+            filter: scope === "selected" ? "all" : scope,
+            workspace_id: scope === "selected" ? "" : state.workspaceFilter || "",
             ids,
-            mark_exported: false,
           },
         });
-        state.exportBundle = res;
-        $("#exportPreview").textContent = res.content || "当前筛选下暂无包含账密与 2FA 的账号素材";
-        showToast(`已加载 ${res.count || 0} 条账号素材（邮箱----密码----2FA）`);
+        matPanelItems = res.items || [];
+        renderMaterialsPanel();
       } catch (err) {
         showToast(err.message, "err");
       }
     }
+
+    async function openMaterialsPreview(explicitIds = null) {
+      const hasSel = (explicitIds !== null ? explicitIds : Array.from(state.selectedIds || [])).length > 0;
+      const initScope = hasSel ? "selected" : ["worker", "donor", "pending", "dead"].includes(state.filter) ? state.filter : "all";
+      if ($("#matPanelSearch")) $("#matPanelSearch").value = "";
+      $("#materialsModal").hidden = false;
+      await loadMaterialsPanel(initScope);
+    }
+
+    $("#matPanelScope")?.addEventListener("change", () => loadMaterialsPanel());
+    $("#matPanelSearch")?.addEventListener("input", () => renderMaterialsPanel());
+    $("#matPanelTbody")?.addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-mat-copy]");
+      if (!btn) return;
+      const it = filteredMatItems()[Number(btn.getAttribute("data-mat-idx"))];
+      if (!it) return;
+      const kind = btn.getAttribute("data-mat-copy");
+      if (kind === "line") await copyText(it.line, "账密2FA");
+      else if (kind === "pw") await copyText(it.password || "", "密码");
+      else if (kind === "totp") await copyText(it.totp_secret || "", "2FA 密钥");
+    });
+
+    $("#btnMatCopyAll")?.addEventListener("click", async () => {
+      const txt = $("#matPanelTextarea")?.value || "";
+      if (!txt.trim()) return showToast("当前没有可复制的素材", "err");
+      await copyText(txt, `全部 ${filteredMatItems().length} 条账号素材`);
+    });
+
+    $("#btnMatDownloadTxt")?.addEventListener("click", () => {
+      const items = filteredMatItems();
+      const txt = items.map((x) => x.line).join("\n");
+      if (!txt.trim()) return showToast("当前没有可导出的素材", "err");
+      const blob = new Blob([txt], { type: "text/plain; charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `accounts-2fa-${items.length}.txt`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      showToast(`已下载 ${items.length} 条素材 TXT`);
+    });
+
+    $("#btnMatDownloadCsv")?.addEventListener("click", () => {
+      const items = filteredMatItems();
+      if (!items.length) return showToast("当前没有可导出的素材", "err");
+      const csvEsc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const lines = [
+        "email,password,totp_secret,account_kind,workspace_id",
+        ...items.map((x) => [x.email, x.password, x.totp_secret, x.account_kind, x.team_account_id].map(csvEsc).join(",")),
+      ];
+      const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv; charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `accounts-materials-${items.length}.csv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      showToast(`已导出 ${items.length} 条素材 CSV`);
+    });
 
     async function quickExportMaterials(explicitIds = null) {
       const ids = explicitIds !== null ? explicitIds : Array.from(state.selectedIds || []);

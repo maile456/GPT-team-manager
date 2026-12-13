@@ -679,6 +679,61 @@
     </div>
   </div>
 
+  <!-- Materials Panel Modal -->
+  <div id="materialsModal" class="modal" hidden>
+    <div class="modal-card wide" style="max-width:980px">
+      <div class="modal-head">
+        <h3>📋 账号素材面板（查看 · 复制 · 一键导出）</h3>
+        <button class="btn ghost sm modal-close" data-close="materialsModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:10px">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <select id="matPanelScope" class="filter-select" title="筛选素材范围">
+              <option value="all">全部账号</option>
+              <option value="worker">🟢 仅产能号</option>
+              <option value="donor">🟠 仅空间中转号</option>
+              <option value="pending">🟡 仅待探测</option>
+              <option value="dead">🔴 仅废号</option>
+              <option value="selected">☑ 仅已勾选账号</option>
+            </select>
+            <input id="matPanelSearch" type="search" class="search-input" style="min-width:200px" placeholder="搜索邮箱 / Workspace ID...">
+            <span id="matPanelCount" class="muted-note">共 0 条素材</span>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button id="btnMatCopyAll" class="btn primary sm">📋 一键复制全部</button>
+            <button id="btnMatDownloadTxt" class="btn cyan sm">⬇ 下载 TXT</button>
+            <button id="btnMatDownloadCsv" class="btn sm">📊 导出 CSV</button>
+          </div>
+        </div>
+
+        <div class="table-wrap" style="max-height:260px;overflow:auto;margin-bottom:10px">
+          <table class="data-table compact">
+            <thead>
+              <tr>
+                <th>账号邮箱 / 角色</th>
+                <th>密码</th>
+                <th>2FA 密钥</th>
+                <th style="width:150px;text-align:right">单行复制</th>
+              </tr>
+            </thead>
+            <tbody id="matPanelTbody">
+              <tr><td colspan="4" class="empty-cell">加载中...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div>
+          <div class="field-label" style="margin-bottom:5px">合并素材文本（`邮箱----密码----2FA`，可直接全选复制）</div>
+          <textarea id="matPanelTextarea" rows="6" readonly style="width:100%;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;background:#060b16;color:#e2e8f0;border:1px solid var(--border);border-radius:8px;padding:10px"></textarea>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost modal-close" data-close="materialsModal">关闭</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Export Modal -->
   <div id="exportModal" class="modal" hidden>
     <div class="modal-card wide">
@@ -760,6 +815,6 @@
 
   <div id="toast" class="toast" hidden></div>
   <script src="/static/api.js?v=20261213_14"></script>
-  <script src="/static/app.js?v=20261213_26"></script>
+  <script src="/static/app.js?v=20261213_27"></script>
 </body>
 </html>
