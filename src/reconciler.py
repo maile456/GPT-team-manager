@@ -125,7 +125,9 @@ class SeatReconciler:
             and r.get("refresh_token")
         ]
         if not targets:
+            self.matrix.log("推 Sub2API：没有找到可推送的付费空间 OAuth 凭证")
             return {"pushed": 0, "total": 0, "errors": []}
+        self.matrix.log(f"开始推送 {len(targets)} 条付费空间 Codex 凭证到 Sub2API...")
         client = Sub2ApiClient(cfg)
         pushed = 0
         errors: list[str] = []
@@ -147,20 +149,25 @@ class SeatReconciler:
                 if existing_s2:
                     client.apply_oauth_credentials(existing_s2, oauth)
                     self.db.upsert_seat_credential(r["email"], r["workspace_id"], sub2_status="active", sub2_error="")
+                    self.matrix.log(f"✅ Sub2API 原地更新 #{existing_s2}：{r['email']} ({r['workspace_id'][:8]})")
                 else:
                     disp = f"{r['email']} ({r['workspace_id'][:8]})"
                     res = client.create_account_from_oauth_result(oauth, name=disp)
+                    new_id = str(res.get("id") or "")
                     self.db.upsert_seat_credential(
                         r["email"],
                         r["workspace_id"],
-                        sub2_account_id=str(res.get("id") or ""),
+                        sub2_account_id=new_id,
                         sub2_status="active",
                         sub2_error="",
                     )
+                    self.matrix.log(f"✅ Sub2API 新建入池 #{new_id}：{r['email']} ({r['workspace_id'][:8]})")
                 pushed += 1
             except Exception as exc:
                 self.db.upsert_seat_credential(r["email"], r["workspace_id"], sub2_status="error", sub2_error=str(exc)[:240])
                 errors.append(f"{r['email']} ({r['workspace_id'][:8]}): {exc}")
+                self.matrix.log(f"❌ Sub2API 推送失败 {r['email']} ({r['workspace_id'][:8]})：{str(exc)[:140]}", level="WARNING")
+        self.matrix.log(f"🚀 Sub2API 推送完成：成功 {pushed} / 总计 {len(targets)}" + (f" · 失败 {len(errors)}" if errors else ""))
         return {"pushed": pushed, "total": len(targets), "errors": errors[:20]}
 
     def run_full(
@@ -189,6 +196,8 @@ class SeatReconciler:
             last_error="",
         )
         try:
+            # Phase 0: Self-heal dynamic Owner entries before touching any workspace
+            self.matrix.owner_pool.reconcile_entries()
             # Phase 1: Probe & Discover paid workspaces
             p1 = self.matrix.discover_and_group_accounts(ids or None, rebind_2fa=do_rebind, concurrency=concurrency)
             if self.matrix._stop_event.is_set():

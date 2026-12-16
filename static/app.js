@@ -165,11 +165,16 @@
 
   function renderStats() {
     const s = state.stats || {};
+    const v2 = state.v2Counts || {};
     const mStats = state.matrixStats || {};
     const map = {
-      cntAll: s.total || 0,
+      cntAll: v2.total ?? s.total ?? 0,
+      cntV2Active: v2.active ?? s.worker_count ?? 0,
+      cntV2Donor: v2.donor ?? s.donor_count ?? 0,
+      cntV2New: v2.new ?? s.pending_count ?? 0,
+      cntV2Dead: v2.dead ?? s.dead_count ?? 0,
       cntRebindDone: s.rebind_done || 0,
-      cntHasOAuthSub: s.has_oauth || 0,
+      cntHasOAuthSub: mStats.with_oauth ?? s.has_oauth ?? 0,
       cntNeedsLogin: s.needs_login || 0,
       cntLoginDone: s.login_done || 0,
       cntNeedsRebind: s.needs_rebind || 0,
@@ -187,10 +192,10 @@
       cntFailed: s.failed || 0,
       cntHealthyPool: s.healthy_count || 0,
       cntAbnormalPool: s.abnormal_count || 0,
-      cntWorkerPool: s.worker_count || 0,
-      cntDonorPool: s.donor_count || 0,
-      cntPendingPool: s.pending_count || 0,
-      cntDeadPool: s.dead_count || 0,
+      cntWorkerPool: v2.active ?? s.worker_count ?? 0,
+      cntDonorPool: v2.donor ?? s.donor_count ?? 0,
+      cntPendingPool: v2.new ?? s.pending_count ?? 0,
+      cntDeadPool: v2.dead ?? s.dead_count ?? 0,
     };
     for (const [id, val] of Object.entries(map)) {
       const el = document.getElementById(id);
@@ -302,6 +307,7 @@
       const txt = mx.active ? mx.message || "矩阵执行中..." : mx.last_summary || "矩阵空闲";
       mxPill.innerHTML = `<span class="dot"></span>${esc(txt)}`;
     }
+    renderLiveLogs(mx);
 
     const isMatrix = state.childView === "matrix";
     const accWrap = $("#accountsTableWrap");
@@ -807,6 +813,7 @@
     if (Array.isArray(data.workspaces)) state.workspaces = data.workspaces;
     if (data.workspace_stats) state.workspaceStats = data.workspace_stats;
     state.stats = data.stats || {};
+    state.v2Counts = data.v2_counts || {};
     state.batch = data.batch || {};
     if (data.auto_manage) state.autoManage = data.auto_manage;
     if (Array.isArray(data.proxies)) state.proxies = data.proxies;
@@ -2573,7 +2580,113 @@
     });
   }
 
+  let liveLogExpanded = false;
+  let liveLogUserToggled = false;
+  let lastRenderedLogSig = "";
+  const localClickLogs = [];
+
+  function setLiveLogOpen(open) {
+    liveLogExpanded = Boolean(open);
+    const body = $("#liveLogBody");
+    const btn = $("#btnToggleLiveLog");
+    if (body) body.hidden = !liveLogExpanded;
+    if (btn) btn.textContent = liveLogExpanded ? "收起" : "展开";
+  }
+
+  function pushLocalLiveLog(msg, level = "INFO") {
+    localClickLogs.push({ ts: new Date().toISOString(), level, message: msg });
+    if (localClickLogs.length > 30) localClickLogs.shift();
+    if (!liveLogExpanded) setLiveLogOpen(true);
+    renderLiveLogs(state.matrix || {});
+  }
+
+  function formatLogClock(ts) {
+    if (!ts) return "--:--:--";
+    try {
+      const d = new Date(ts);
+      if (Number.isNaN(d.getTime())) return String(ts).slice(11, 19);
+      return d.toTimeString().slice(0, 8);
+    } catch {
+      return String(ts).slice(11, 19);
+    }
+  }
+
+  function renderLiveLogs(mx) {
+    const body = $("#liveLogBody");
+    const preview = $("#liveLogPreview");
+    if (!body || !preview) return;
+    const serverLogs = Array.isArray(mx?.logs) ? mx.logs : [];
+    const merged = [...serverLogs, ...localClickLogs].sort((a, b) => String(a.ts || "").localeCompare(String(b.ts || ""))).slice(-200);
+    if (mx?.active && !liveLogUserToggled && !liveLogExpanded) {
+      setLiveLogOpen(true);
+    }
+    const last = merged[merged.length - 1];
+    if (last) {
+      preview.textContent = `[${formatLogClock(last.ts)}] ${last.message}`;
+    } else {
+      preview.textContent = mx?.active ? (mx.message || "任务执行中...") : "空闲 · 点击任意按钮后这里实时滚动进度";
+    }
+    const sig = `${merged.length}:${last?.ts || ""}:${last?.message || ""}`;
+    if (sig === lastRenderedLogSig) return;
+    lastRenderedLogSig = sig;
+    if (!merged.length) {
+      body.innerHTML = `<div class="live-log-empty">暂无运行日志，点击上方任意操作按钮将在此实时显示进度</div>`;
+      return;
+    }
+    body.innerHTML = merged
+      .map((item) => {
+        const lvl = String(item.level || "INFO").toUpperCase();
+        const cls = lvl === "ERROR" ? "err" : lvl === "WARNING" ? "warn" : "info";
+        return `<div class="live-log-line ${cls}"><span class="live-log-ts">[${esc(formatLogClock(item.ts))}]</span><span class="live-log-lvl">[${esc(lvl)}]</span> ${esc(item.message || "")}</div>`;
+      })
+      .join("");
+    body.scrollTop = body.scrollHeight;
+  }
+
+  function bindLiveLogControls() {
+    $("#btnToggleLiveLog")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      liveLogUserToggled = true;
+      setLiveLogOpen(!liveLogExpanded);
+    });
+    $("#liveLogHead")?.addEventListener("click", (e) => {
+      if (e.target.closest("button")) return;
+      liveLogUserToggled = true;
+      setLiveLogOpen(!liveLogExpanded);
+    });
+    $("#btnClearLiveLog")?.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      localClickLogs.length = 0;
+      lastRenderedLogSig = "";
+      try {
+        await api("/api/matrix/logs/clear", { method: "POST" });
+      } catch {}
+      renderLiveLogs({ ...(state.matrix || {}), logs: [] });
+      showToast("已清空运行日志");
+    });
+    $("#btnCopyLiveLog")?.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const body = $("#liveLogBody");
+      const text = (body?.innerText || "").trim();
+      if (!text) return showToast("暂无日志可复制");
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast("已复制运行日志", "ok");
+      } catch {
+        showToast("复制失败", "err");
+      }
+    });
+    // Immediate visual feedback when clicking any action button
+    $$("#btnReconcileFull, [data-matrix-mode], #btnCleanDead, #btnStepSub2, #btnStepRebind").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const label = (btn.textContent || "").trim();
+        if (label) pushLocalLiveLog(`已点击「${label}」，正在下发任务...`);
+      });
+    });
+  }
+
   bindEvents();
+  bindLiveLogControls();
   fetchState().catch(() => {});
   loadSettings().catch(() => {});
   connectSSE();

@@ -206,10 +206,14 @@ def create_app(
         return build_workspaces_summary(m_list, store.list_workspaces_meta())
 
     def _build_state_payload(filter_mode: str = "all", search: str = "", workspace: str = "") -> dict[str, Any]:
+        from .core import classify_account_state
+
         mothers = _mothers_payload()
         workspaces, ws_stats = _workspaces_payload(mothers)
+        v2_state_filter = filter_mode[6:] if str(filter_mode).startswith("state_") else ""
+        db_filter = "all" if v2_state_filter else filter_mode
         accounts = store.list_accounts(
-            filter_mode=filter_mode,
+            filter_mode=db_filter,
             search=search,
             workspace_id=workspace,
             limit=500,
@@ -218,11 +222,14 @@ def create_app(
         all_creds = store.list_seat_credentials(limit=2000, include_secrets=False)
         creds_by_email: dict[str, list[dict[str, Any]]] = {}
         all_pool_rows = store.list_accounts(filter_mode="all", limit=2000, include_logs=False)
-        pool_kinds = {
-            str(r.get("email") or "").strip().lower(): str(r.get("account_kind") or "pending")
-            for r in all_pool_rows
-            if r.get("email")
-        }
+        v2_counts = {"total": len(all_pool_rows), "active": 0, "donor": 0, "new": 0, "dead": 0}
+        pool_kinds: dict[str, str] = {}
+        for r in all_pool_rows:
+            st = classify_account_state(r)
+            v2_counts[st] = v2_counts.get(st, 0) + 1
+            em_r = str(r.get("email") or "").strip().lower()
+            if em_r:
+                pool_kinds[em_r] = "worker" if st == "active" else ("donor" if st == "donor" else ("dead" if st == "dead" else "pending"))
         worker_emails = {em for em, k in pool_kinds.items() if k == "worker"}
         for w in workspaces:
             mems = w.get("members") or []
@@ -236,7 +243,12 @@ def create_app(
             if em:
                 creds_by_email.setdefault(em, []).append(c)
         for acc in accounts:
+            acc["v2_state"] = classify_account_state(acc)
             acc["seat_creds"] = creds_by_email.get(str(acc.get("email") or "").strip().lower(), [])
+        if v2_state_filter:
+            accounts = [a for a in accounts if a.get("v2_state") == v2_state_filter]
+        _state_rank = {"active": 0, "new": 1, "donor": 2, "dead": 3}
+        accounts.sort(key=lambda a: (_state_rank.get(str(a.get("v2_state") or ""), 9), str(a.get("email") or "")))
         matrix_creds = (
             [c for c in all_creds if str(c.get("workspace_id") or "") == workspace]
             if workspace
@@ -246,6 +258,7 @@ def create_app(
             "ok": True,
             "version": store.version(),
             "stats": store.stats(),
+            "v2_counts": v2_counts,
             "batch": runner.batch_state(),
             "auto_manage": auto_mgr.status(),
             "mothers": mothers,
@@ -1411,7 +1424,7 @@ def create_app(
                     msg = f"已测额度 {r['checked']}/{r['attempted']} · 异常 {r['abnormal']}"
                     matrix._set_state(active=False, phase="idle", message=msg, last_summary=msg)
                 elif mode == "heal_replace":
-                    matrix._set_state(active=True, phase="heal", message="正在检测异常账号、踢出并换号取凭证...", last_error="")
+                    matrix._set_state(active=True, phase="heal", message="正在并发巡检额度/废号、踢出并换号补位取凭证...", last_error="")
                     r = matrix.heal_and_replace_abnormal(
                         workspace_id=ws_id,
                         kick_on_quota_exhausted=kick_quota,
@@ -1419,7 +1432,11 @@ def create_app(
                         allow_cross_join=allow_cross,
                         concurrency=conc,
                     )
-                    msg = f"检测 {r['checked']} · 踢出 {r['kicked']} · 补位 {r['backfilled']} · 取凭证 {r['harvested']}"
+                    extra_s2 = ""
+                    if auto_sub2:
+                        s2 = reconciler.push_unpushed_to_sub2(workspace_id=ws_id)
+                        extra_s2 = f" · 推Sub2 {s2.get('pushed', 0)}"
+                    msg = f"巡检 {r['checked']} · 踢废 {r['kicked']} · 补位 {r['backfilled']} · 取凭证 {r['harvested']}{extra_s2}"
                     matrix._set_state(active=False, phase="idle", message=msg, last_summary=msg)
                 elif mode == "handover":
                     matrix._set_state(active=True, phase="handover", message="正在将无法接码的带空间号换血交接给已接码健康号并退出腾位...", last_error="")
@@ -1435,6 +1452,11 @@ def create_app(
     @app.route("/api/matrix/stop", methods=["POST"])
     def api_matrix_stop():
         matrix.stop()
+        return jsonify({"ok": True, "matrix": matrix.status()})
+
+    @app.route("/api/matrix/logs/clear", methods=["POST"])
+    def api_matrix_logs_clear():
+        matrix.clear_logs()
         return jsonify({"ok": True, "matrix": matrix.status()})
 
     @app.route("/api/matrix/export", methods=["POST"])
@@ -1488,51 +1510,10 @@ def create_app(
         body = request.get_json(silent=True) or {}
         ids = [str(i).strip() for i in (body.get("ids") or []) if str(i).strip()]
         ws = str(body.get("workspace_id") or "").strip()
-        rows = (
-            store.list_seat_credentials_by_ids(ids, include_secrets=True)
-            if ids
-            else store.list_seat_credentials(workspace_id=ws, status="with_oauth", limit=2000, include_secrets=True)
-        )
-        targets = [
-            r
-            for r in rows
-            if r.get("seat_status") == "active"
-            and str(r.get("plan_type") or "").strip().lower() != "free"
-            and r.get("access_token")
-            and r.get("refresh_token")
-        ]
-        if not targets:
-            return jsonify({"ok": False, "error": "没有可推送的矩阵 OAuth 凭证"}), 400
-        cfg = runner.sub2_config()
-        client = Sub2ApiClient(cfg)
-        pushed = 0
-        errors: list[str] = []
-        for r in targets:
-            oauth = CodexOAuthResult(
-                email=r["email"],
-                access_token=r["access_token"],
-                refresh_token=r["refresh_token"],
-                id_token=r.get("id_token") or "",
-                account_id=r["workspace_id"],
-                plan_type=r.get("plan_type") or "team",
-                expires_at=r.get("expires_at") or "",
-                last_refresh=r.get("last_refresh") or "",
-            )
-            try:
-                existing_s2 = str(r.get("sub2_account_id") or "").strip()
-                if existing_s2:
-                    client.apply_oauth_credentials(existing_s2, oauth)
-                    store.upsert_seat_credential(r["email"], r["workspace_id"], sub2_status="active", sub2_error="")
-                else:
-                    disp = f"{r['email']} ({r['workspace_id'][:8]})"
-                    res = client.create_account_from_oauth_result(oauth, name=disp)
-                    store.upsert_seat_credential(
-                        r["email"], r["workspace_id"], sub2_account_id=str(res.get("id") or ""), sub2_status="active", sub2_error=""
-                    )
-                pushed += 1
-            except Exception as exc:
-                store.upsert_seat_credential(r["email"], r["workspace_id"], sub2_status="error", sub2_error=str(exc)[:240])
-                errors.append(f"{r['email']} ({r['workspace_id'][:8]}): {exc}")
-        return jsonify({"ok": len(errors) == 0, "pushed": pushed, "total": len(targets), "errors": errors[:20]})
+        res = reconciler.push_unpushed_to_sub2(workspace_id=ws, cred_ids=ids or None)
+        if res.get("total", 0) == 0:
+            err = (res.get("errors") or ["没有可推送的矩阵 OAuth 凭证"])[0]
+            return jsonify({"ok": False, "error": err}), 400
+        return jsonify({"ok": len(res.get("errors") or []) == 0, "pushed": res["pushed"], "total": res["total"], "errors": res["errors"]})
 
     return app

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Mapping
 
@@ -17,6 +18,7 @@ from teamctl.vendor.oauth_protocol import (
 )
 
 from .config import Settings
+from .core import DynamicOwnerPool, classify_protocol_error
 from .db import AccountDB, account_id_for_email, utc_now
 from .rebind_service import rebind_child_2fa
 from .services.proxy_service import run_with_proxy_retry
@@ -58,33 +60,9 @@ _FATAL_ACCOUNT_CODES = frozenset(
 
 
 def _is_fatal_account_error(exc: Exception) -> tuple[bool, bool]:
-    """Return (is_seat_abnormal, is_account_dead) from an error."""
-    code = str(getattr(exc, "code", "") or "").strip().lower()
-    status = int(getattr(exc, "status", 0) or 0)
-    msg = str(exc or "").lower()
-
-    if code in _FATAL_ACCOUNT_CODES or any(
-        kw in msg
-        for kw in (
-            "deactivated",
-            "deleted",
-            "banned",
-            "suspended",
-            "invalid_user",
-            "wrong password",
-            "wrong_password",
-            "incorrect password",
-            "email_otp_send",
-            "email_otp_verification",
-            "邮箱验证码",
-        )
-    ):
-        return True, True
-    if status in {401, 402} and ("reused" in msg or "revoked" in msg or "deactivated" in msg or "invalid" in msg):
-        return True, False
-    if status == 403 and "cloudflare" not in msg and "challenge" not in code:
-        return True, False
-    return False, False
+    """Return (is_seat_abnormal, is_account_dead_or_donor) using canonical core error classifier."""
+    is_fatal, is_dead, cat = classify_protocol_error(exc)
+    return is_fatal, bool(is_dead or cat == "donor")
 
 
 class MatrixEngine:
@@ -126,6 +104,8 @@ class MatrixEngine:
         self._lock = threading.RLock()
         self._run_lock = threading.Lock()
         self._stop_event = threading.Event()
+        self._logs: deque[dict[str, str]] = deque(maxlen=250)
+        self.owner_pool = DynamicOwnerPool(settings, db, log_fn=lambda m, l="INFO": self.log(m, level=l))
         self._state: dict[str, Any] = {
             "active": False,
             "phase": "idle",
@@ -135,16 +115,46 @@ class MatrixEngine:
             "last_error": "",
         }
 
+    def log(self, message: str, level: str = "INFO", *, notify: bool = True) -> None:
+        text = str(message or "").strip()
+        if not text:
+            return
+        lvl = str(level or "INFO").strip().upper()
+        with self._lock:
+            if self._logs and self._logs[-1]["message"] == text and self._logs[-1]["level"] == lvl:
+                return
+            self._logs.append({"ts": utc_now(), "level": lvl, "message": text})
+        if notify:
+            self.db.notify_change()
+
+    def clear_logs(self) -> None:
+        with self._lock:
+            self._logs.clear()
+        self.db.notify_change()
+
     def status(self) -> dict[str, Any]:
         with self._lock:
-            return dict(self._state)
+            out = dict(self._state)
+            out["logs"] = list(self._logs)
+            return out
 
     def stop(self) -> None:
         self._stop_event.set()
+        self.log("已收到停止指令，正在中止当前任务...", level="WARNING")
 
     def _set_state(self, **kw: Any) -> None:
+        msg_to_log = ""
+        lvl = "INFO"
         with self._lock:
             self._state.update(kw)
+            if kw.get("last_error"):
+                msg_to_log = str(kw["last_error"])
+                lvl = "ERROR"
+            elif kw.get("message"):
+                msg_to_log = str(kw["message"])
+                lvl = "INFO"
+        if msg_to_log:
+            self.log(msg_to_log, level=lvl, notify=False)
         self.db.notify_change()
 
     def _pick_proxy(self, bad_proxies: set[str] | None = None) -> str:
@@ -614,6 +624,7 @@ class MatrixEngine:
         concurrency: int = 3,
     ) -> dict[str, Any]:
         """Automatically invite & promote healthy pool accounts into every empty seat across Workspaces."""
+        self.owner_pool.reconcile_entries()
         mothers_init = list_configured_mothers(self.settings)
         ws_filter_init = set(target_workspaces) if target_workspaces else None
         synced_wids: set[str] = set()
@@ -721,8 +732,10 @@ class MatrixEngine:
                 already_in_ws.add(cand["email"])
 
         if not tasks:
+            self.log("检查空余席位完成：暂无需要补位的空席或可用健康候选号")
             return {"joined": 0, "attempted": 0, "errors": []}
 
+        self.log(f"开始拉满空位：计划补位 {len(tasks)} 个席位（并发 {concurrency}）...")
         joined = 0
         errors: list[str] = []
         touched_mothers: set[str] = set()
@@ -738,6 +751,7 @@ class MatrixEngine:
             except Exception:
                 cands_prof = [fallback_prof] if fallback_prof else []
             if not cands_prof:
+                self.log(f"拉入失败 {cand['email']} → {wid[:8]}：无可用 Owner 入口", level="WARNING")
                 with lock:
                     errors.append(f"{cand['email']} -> {wid[:8]}: 无可用母号")
                 return
@@ -745,6 +759,7 @@ class MatrixEngine:
             last_err: Exception | None = None
             for prof in cands_prof:
                 try:
+                    self.log(f"正在邀请并升 Owner：{cand['email']} → 空间 {wid[:8]}（入口 {prof}）")
                     res = self._join_owner_fn(
                         child=cand,
                         mother_profile=prof,
@@ -765,6 +780,7 @@ class MatrixEngine:
                     with lock:
                         joined += 1
                         touched_mothers.add(str(res.get("team_profile") or prof))
+                    self.log(f"✅ 已拉入并升 Owner：{cand['email']} → 空间 {wid[:8]}")
                     return
                 except Exception as exc:
                     last_err = exc
@@ -772,6 +788,8 @@ class MatrixEngine:
                     if dead:
                         self.db.update_fields(cand["id"], account_health="abnormal")
                         break
+            if last_err:
+                self.log(f"❌ 拉入失败 {cand['email']} → 空间 {wid[:8]}：{str(last_err)[:140]}", level="WARNING")
             if last_err is not None:
                 with lock:
                     errors.append(f"{cand['email']} -> {wid[:8]}: {last_err}")
@@ -814,8 +832,10 @@ class MatrixEngine:
             )
         ]
         if not targets:
+            self.log("取全空间凭证：所有付费席位均已有 OAuth 凭证与额度，无需重复获取")
             return {"harvested": 0, "abnormal": 0, "attempted": 0, "errors": []}
 
+        self.log(f"开始收割 {len(targets)} 个席位的 Codex OAuth 凭证与额度（并发 {concurrency}）...")
         harvested = 0
         abnormal_cnt = 0
         errors: list[str] = []
@@ -836,6 +856,7 @@ class MatrixEngine:
                 if refresh_all or not (tok and rt):
                     if not pwd or not totp:
                         raise ProtocolError("缺少账密/2FA，无法拉取该空间 Codex 凭证", code="missing_material", retryable=False)
+                    self.log(f"⏳ 开始获取 Codex OAuth：{email} ({wid[:8]})...")
                     oauth = self._fetch_workspace_oauth(
                         email=email, password=pwd, totp=totp, workspace_id=wid, account_row_id=aid_row
                     )
@@ -855,6 +876,7 @@ class MatrixEngine:
                         seat_status="active",
                         last_error="",
                     )
+                    self.log(f"✅ 获取 OAuth 成功：{email} ({wid[:8]}) plan={plan}")
 
                 if check_quota and tok:
                     proxy = self._pick_proxy()
@@ -879,9 +901,13 @@ class MatrixEngine:
                         else:
                             raise
                     self._apply_quota_to_records(email, wid, q, plan_fallback=plan)
+                    p5 = (q.get("primary") or {}).get("remaining_percent")
+                    p7 = (q.get("secondary") or {}).get("remaining_percent")
+                    self.log(f"📊 测额完成：{email} ({wid[:8]}) 5h={p5}% · 7d={p7}%")
                 with lock:
                     harvested += 1
             except Exception as exc:
+                self.log(f"⚠️ 获取凭证失败 {email} ({wid[:8]})：{str(exc)[:140]}", level="WARNING")
                 is_abn, is_dead = _is_fatal_account_error(exc)
                 if is_abn:
                     self.db.upsert_seat_credential(
@@ -922,12 +948,34 @@ class MatrixEngine:
                 q = self._quota_fn(access_token=tok, chatgpt_account_id=wid, proxy=proxy)
             except ProtocolError as exc:
                 if exc.status == 401 and rt:
-                    ref = self._token_refresher(refresh_token=rt, fallback_email=em, proxy=proxy)
-                    tok = ref.access_token
-                    self.db.upsert_seat_credential(
-                        em, wid, access_token=tok, refresh_token=ref.refresh_token, id_token=ref.id_token or "", last_refresh=utc_now()
-                    )
-                    q = self._quota_fn(access_token=tok, chatgpt_account_id=wid, proxy=proxy)
+                    try:
+                        ref = self._token_refresher(refresh_token=rt, fallback_email=em, proxy=proxy)
+                        tok = ref.access_token
+                        self.db.upsert_seat_credential(
+                            em, wid, access_token=tok, refresh_token=ref.refresh_token, id_token=ref.id_token or "", last_refresh=utc_now()
+                        )
+                        q = self._quota_fn(access_token=tok, chatgpt_account_id=wid, proxy=proxy)
+                    except ProtocolError as ref_exc:
+                        if fetch_if_missing and (ref_exc.status == 401 or "invalid_grant" in str(ref_exc).lower() or "reused" in str(ref_exc).lower()):
+                            aid_row, pwd, totp = self._resolve_credentials(em)
+                            if pwd and totp:
+                                oauth = self._fetch_workspace_oauth(email=em, password=pwd, totp=totp, workspace_id=wid, account_row_id=aid_row)
+                                self.db.upsert_seat_credential(
+                                    em,
+                                    wid,
+                                    account_id=aid_row,
+                                    access_token=oauth.access_token,
+                                    refresh_token=oauth.refresh_token,
+                                    id_token=oauth.id_token or "",
+                                    plan_type=oauth.plan_type or "team",
+                                    expires_at=oauth.expires_at or "",
+                                    last_refresh=oauth.last_refresh or utc_now(),
+                                )
+                                q = self._quota_fn(access_token=oauth.access_token, chatgpt_account_id=wid, proxy=proxy)
+                            else:
+                                raise
+                        else:
+                            raise
                 else:
                     raise
         elif rt:
@@ -995,6 +1043,9 @@ class MatrixEngine:
                 if q is not None:
                     with lock:
                         checked += 1
+                    p5 = (q.get("primary") or {}).get("remaining_percent")
+                    p7 = (q.get("secondary") or {}).get("remaining_percent")
+                    self.log(f"测额完成 {em} ({wid[:8]})：5h={p5}% · 7d={p7}%")
             except Exception as exc:
                 is_abn, is_dead = _is_fatal_account_error(exc)
                 if is_abn:
@@ -1002,11 +1053,19 @@ class MatrixEngine:
                     if is_dead:
                         acc = self.db.get_account_by_email(em, include_secrets=False, include_logs=False)
                         if acc:
-                            self.db.update_fields(acc["id"], account_health="abnormal")
+                            self.db.update_fields(
+                                acc["id"],
+                                account_health="abnormal",
+                                status="failed",
+                                error_code=str(getattr(exc, "code", "") or "account_deactivated"),
+                                message=str(exc)[:260],
+                            )
                     with lock:
                         abnormal_cnt += 1
+                    self.log(f"检测到{'废号' if is_dead else '异常'} {em} ({wid[:8]})：{str(exc)[:140]}", level="WARNING")
                 else:
                     self.db.upsert_seat_credential(em, wid, last_error=str(exc)[:260])
+                    self.log(f"测额失败 {em} ({wid[:8]})：{str(exc)[:140]}", level="WARNING")
                 with lock:
                     errors.append(f"{em} ({wid[:8]}): {exc}")
 
@@ -1025,15 +1084,18 @@ class MatrixEngine:
         concurrency: int = 3,
     ) -> dict[str, Any]:
         """Detect abnormal/exhausted seats, kick non-protected abnormal members, and backfill new accounts."""
+        self.owner_pool.reconcile_entries()
         self.sync_workspace_members_to_matrix()
         rows = self.db.list_seat_credentials(workspace_id=workspace_id, limit=2000, include_secrets=True)
         active_or_abn = [r for r in rows if r.get("seat_status") != "kicked"]
 
         checked = 0
         probed_abnormal = 0
+        confirmed_abnormal_keys: set[tuple[str, str]] = set()
+        confirmed_dead_emails: set[str] = set()
         probe_lock = threading.Lock()
-        # Probe credentials that aren't already marked abnormal
-        to_probe = [r for r in active_or_abn if r.get("seat_status") != "abnormal" and (r.get("access_token") or r.get("refresh_token"))]
+        # Re-probe ALL non-kicked rows (including previously marked abnormal) so stale 401/RT errors never cause false kicks
+        to_probe = [r for r in active_or_abn if r.get("access_token") or r.get("refresh_token")]
 
         def _probe_one(r: dict[str, Any]) -> None:
             nonlocal checked, probed_abnormal
@@ -1042,7 +1104,7 @@ class MatrixEngine:
             em = r["email"]
             wid = r["workspace_id"]
             try:
-                q = self._probe_single_seat_quota(r, fetch_if_missing=False)
+                q = self._probe_single_seat_quota(r, fetch_if_missing=True)
                 with probe_lock:
                     checked += 1
                 if q is not None:
@@ -1055,6 +1117,10 @@ class MatrixEngine:
                         self.db.upsert_seat_credential(em, wid, seat_status="abnormal", last_error="Codex 额度已耗尽")
                         with probe_lock:
                             probed_abnormal += 1
+                            confirmed_abnormal_keys.add((em.casefold(), wid))
+                    elif r.get("seat_status") == "abnormal":
+                        self.db.upsert_seat_credential(em, wid, seat_status="active", last_error="")
+                        self.log(f"复核通过，已恢复正常 {em} ({wid[:8]})")
             except Exception as exc:
                 is_abn, is_dead = _is_fatal_account_error(exc)
                 if is_abn:
@@ -1062,16 +1128,35 @@ class MatrixEngine:
                     if is_dead:
                         acc = self.db.get_account_by_email(em, include_secrets=False, include_logs=False)
                         if acc:
-                            self.db.update_fields(acc["id"], account_health="abnormal")
+                            self.db.update_fields(
+                                acc["id"],
+                                account_health="abnormal",
+                                status="failed",
+                                error_code=str(getattr(exc, "code", "") or "account_deactivated"),
+                                message=str(exc)[:260],
+                            )
                     with probe_lock:
                         probed_abnormal += 1
+                        confirmed_abnormal_keys.add((em.casefold(), wid))
+                        if is_dead:
+                            confirmed_dead_emails.add(em.casefold())
+                    self.log(f"巡检确认{'废号' if is_dead else '异常'} {em} ({wid[:8]})：{str(exc)[:140]}", level="WARNING")
+                else:
+                    self.log(f"巡检跳过非致命错误（不踢）{em} ({wid[:8]})：{str(exc)[:120]}", level="WARNING")
 
         if to_probe:
             with ThreadPoolExecutor(max_workers=max(1, min(concurrency, len(to_probe)))) as pool:
                 list(pool.map(_probe_one, to_probe))
 
         self._sync_fatal_child_accounts_to_abnormal(workspace_id=workspace_id)
-        abn_rows = self.db.list_seat_credentials(workspace_id=workspace_id, status="abnormal", limit=2000, include_secrets=False)
+        abn_rows = [
+            r
+            for r in self.db.list_seat_credentials(workspace_id=workspace_id, status="abnormal", limit=2000, include_secrets=False)
+            if (
+                (str(r.get("email") or "").strip().casefold(), str(r.get("workspace_id") or "").strip()) in confirmed_abnormal_keys
+                or str(r.get("email") or "").strip().casefold() in confirmed_dead_emails
+            )
+        ]
         kick_res = self._kick_seat_rows(abn_rows)
 
         fill_res = {"joined": 0}
@@ -1151,6 +1236,15 @@ class MatrixEngine:
             wid = str(r.get("workspace_id") or "").strip()
             if not em or not wid or r.get("seat_status") == "kicked":
                 continue
+            acc_row = self.db.get_account_by_email(em, include_secrets=False, include_logs=False)
+            if acc_row and int(acc_row.get("is_protected") or 0):
+                skipped_protected += 1
+                self.db.append_log(
+                    acc_row["id"],
+                    f"账号已锁定防踢保护，跳过踢出空间 [{wid[:8]}]",
+                    level="WARNING",
+                )
+                continue
             ws_enabled = enabled_by_ws.get(wid) or set()
             if keep_last_owner and em in ws_enabled and len(ws_enabled - {em}) == 0:
                 skipped_protected += 1
@@ -1182,6 +1276,7 @@ class MatrixEngine:
                     self._kick_fn(prof, em, self.settings, router=self.proxy_router, db=self.db)
                     self.db.upsert_seat_credential(em, wid, seat_status="kicked")
                     kicked += 1
+                    self.log(f"已踢出异常/废号 {em} ← 空间 {wid[:8]}", level="WARNING")
                     kicked_emails.add(em)
                     affected_ws.add(wid)
                     touched_mothers.add(prof)

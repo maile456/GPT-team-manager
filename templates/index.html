@@ -51,92 +51,84 @@
         <div id="mothersGrid" class="ws-compact-grid"></div>
       </div>
 
-      <!-- Stage Filter Strip -->
-      <div class="stage-strip">
-        <div class="stage-flow">
+      <!-- Strict 4-State Mutually-Exclusive Summary Strip (Active + Donor + New + Dead == All) -->
+      <div class="stage-strip v2-kpi-strip">
+        <div class="stage-flow v2-kpi-grid">
           <button class="stage-card active" data-filter="all">
             <div class="stage-card-top">
               <span class="stage-num">全部账号</span>
               <strong id="cntAll" class="stage-count">0</strong>
             </div>
-            <div class="stage-sub">已换2FA <b id="cntRebindDone">0</b> · 有OAuth <b id="cntHasOAuthSub">0</b></div>
+            <div class="stage-sub">有效 OAuth <b id="cntHasOAuthSub">0</b> · 已推 Sub2 <b id="cntSub2Uploaded">0</b></div>
           </button>
 
-          <button class="stage-card" data-filter="needs_login">
+          <button class="stage-card" data-filter="state_active">
             <div class="stage-card-top">
-              <span class="stage-num">① 待登录查席位</span>
-              <strong id="cntNeedsLogin" class="stage-count amber">0</strong>
+              <span class="stage-num">🟢 产能号</span>
+              <strong id="cntV2Active" class="stage-count good">0</strong>
             </div>
-            <div class="stage-sub">默认不换2FA · 探测账号自有席位</div>
+            <div class="stage-sub">健康可用 · 动态 Owner 入口池</div>
           </button>
 
-          <button class="stage-card" data-filter="needs_team">
+          <button class="stage-card" data-filter="state_donor">
             <div class="stage-card-top">
-              <span class="stage-num">② 待入空间 / 拉满</span>
-              <strong id="cntNeedsTeam" class="stage-count cyan-text">0</strong>
+              <span class="stage-num">🟠 中转号</span>
+              <strong id="cntV2Donor" class="stage-count amber">0</strong>
             </div>
-            <div class="stage-sub">互相拉满席位 → 全员升 Owner</div>
+            <div class="stage-sub">邮箱风控 · 交接后自动退位</div>
           </button>
 
-          <button class="stage-card" data-filter="needs_sms">
+          <button class="stage-card" data-filter="state_new">
             <div class="stage-card-top">
-              <span class="stage-num">③ 待接码拿凭证</span>
-              <strong id="cntNeedsSms" class="stage-count purple">0</strong>
+              <span class="stage-num">🟡 待探活</span>
+              <strong id="cntV2New" class="stage-count cyan-text">0</strong>
             </div>
-            <div class="stage-sub">拉满后再接码拿 Codex OAuth</div>
+            <div class="stage-sub">新导入 · 待登录探测席位</div>
           </button>
 
-          <button class="stage-card" data-filter="ready_owner">
+          <button class="stage-card" data-filter="state_dead">
             <div class="stage-card-top">
-              <span class="stage-num">④ 已就绪 · 全员 Owner</span>
-              <strong id="cntReadyOwner" class="stage-count good">0</strong>
+              <span class="stage-num">🔴 废号</span>
+              <strong id="cntV2Dead" class="stage-count danger-text">0</strong>
             </div>
-            <div class="stage-sub">已测额度 <b id="cntQuotaDone">0</b> · 已推Sub2 <b id="cntSub2Done">0</b></div>
+            <div class="stage-sub">已确认封号 · 可安全踢席清理</div>
+          </button>
+
+          <button class="stage-card" data-filter="quota_checked" title="按「每个账号 × 加入付费空间数」求和：已测且可用的席位额度数 / 总活跃付费席位数">
+            <div class="stage-card-top">
+              <span class="stage-num">⚡ 可用额度</span>
+              <strong class="stage-count purple"><span id="cntQuotaAvailable">0</span>/<span id="cntQuotaTotalSeats">0</span></strong>
+            </div>
+            <div class="stage-sub">付费空间实时 Codex 5h/7d</div>
           </button>
         </div>
-
-        <div class="stage-side-pills">
-          <button class="pill filter stage-side-btn" data-filter="has_oauth">已有 OAuth <b id="cntHasOAuth">0</b></button>
-          <button class="pill filter stage-side-btn" data-filter="quota_checked" title="按「每个账号 × 加入付费空间数」求和：已测且可用的席位额度数 / 总活跃付费席位数">可用 Codex 额度 <b id="cntQuotaAvailable">0</b>/<span id="cntQuotaTotalSeats">0</span></button>
-          <button class="pill filter stage-side-btn" data-filter="sub2_uploaded">已传 Sub2API <b id="cntSub2Uploaded">0</b></button>
-          <button class="pill filter stage-side-btn" data-filter="unexported">未导出 <b id="cntUnexported">0</b></button>
-          <button class="pill filter stage-side-btn" data-filter="failed">执行异常 <b id="cntFailed">0</b></button>
-        </div>
+        <!-- Hidden legacy counters kept for backward-compat JS bindings -->
+        <span hidden>
+          <b id="cntRebindDone">0</b><b id="cntNeedsLogin">0</b><b id="cntNeedsTeam">0</b>
+          <b id="cntNeedsSms">0</b><b id="cntReadyOwner">0</b><b id="cntQuotaDone">0</b>
+          <b id="cntSub2Done">0</b><b id="cntHasOAuth">0</b><b id="cntUnexported">0</b><b id="cntFailed">0</b>
+        </span>
       </div>
 
-      <!-- Unified Action Bar -->
+      <!-- Clean 4-Action Unified Action Bar -->
       <div class="card action-bar-card">
         <div class="action-bar-row">
           <div class="action-bar-left">
-            <button id="btnReconcileFull" class="btn primary" title="5阶段全自动席位最大化收敛：① 探活查席位(不换2FA) → ② 中转号换血退位 → ③ 产能号拉满空位 → ④ 接码取全凭证 → ⑤ 测全额度">🚀 一键最大化</button>
+            <button id="btnReconcileFull" class="btn primary" title="全自动 4 阶段收敛：动态 Owner 同步 → 清理废号与僵尸邀请 → 拉满空位升 Owner → 接码取凭证测额度">⚡ 一键自动收敛</button>
             <button id="btnOpenImportModal" class="btn">+ 导入账号</button>
-            <button id="btnMatrixQuota" class="btn cyan" data-matrix-mode="quota" title="刷新所有付费空间席位的 5h / 7d 实时 Codex 额度">📊 测全额度</button>
-            <button id="btnOpenExportModal" class="btn">📦 导出凭证</button>
-            <button id="btnViewMaterials" class="btn" title="一键预览并复制当前列表/已选账号的 邮箱----密码----2FA 素材">📋 查看素材</button>
-            <button id="btnQuickExportMaterials" class="btn cyan" title="一键下载当前列表/已选账号的 邮箱----密码----2FA 文本文件">⬇ 导出素材</button>
-            <button id="btnStepSub2" class="btn amber">🚀 推 Sub2API</button>
-            <label class="inline-check" title="开启后探活阶段会先换绑新2FA（默认关闭，推荐保持关闭防风控）">
-              <input type="checkbox" id="chkAutoRebind2fa"> <span>顺便换2FA</span>
-            </label>
+            <button id="btnHealReplace" class="btn amber" data-matrix-mode="heal_replace" title="并发复核所有席位与额度，仅踢出经实测确认的硬封号（不误踢），自动补位">🩺 巡检与清废</button>
+            <button id="btnStepSub2" class="btn cyan" title="将所有有效付费空间 Codex 凭证同步至 Sub2API">🚀 推 Sub2API</button>
             <label class="inline-check" title="开启后同一产能号可同时加入多个不同空间，最大化 Codex 凭证总数">
               <input type="checkbox" id="chkAllowCrossJoin" checked> <span>跨空间最大化</span>
             </label>
-            <label class="inline-check" title="勾选后：一键最大化、全流程、取全空间凭证完成时自动推送新凭证到 Sub2API">
-              <input type="checkbox" id="chkAutoSub2"> <span>自动推 Sub2API</span>
+            <label class="inline-check" title="勾选后自动收敛/取凭证完成时自动推送到 Sub2API">
+              <input type="checkbox" id="chkAutoSub2"> <span>自动推 Sub2</span>
             </label>
             <select id="targetMotherSelect" hidden><option value="auto">auto</option></select>
           </div>
 
           <div class="action-bar-right">
-            <label class="inline-field">
-              <span>并发</span>
-              <input id="batchConcurrency" type="number" min="1" max="64" value="3">
-            </label>
-            <label class="inline-field">
-              <span>重试</span>
-              <input id="batchRetry" type="number" min="0" max="5" value="2">
-            </label>
-            <button id="btnStopMatrix" class="btn sm danger" hidden>⛔ 停止收敛</button>
+            <button id="btnStopMatrix" class="btn sm danger" hidden>⛔ 停止</button>
             <button id="btnStopBatch" class="btn danger sm" hidden>⛔ 停止 (<span id="batchProgress">0/0</span>)</button>
             <span id="matrixStatusPill" class="pill muted"><span class="dot"></span>引擎空闲</span>
           </div>
@@ -144,13 +136,34 @@
 
         <div class="action-bar-row secondary-row">
           <div class="step-btn-group">
-            <span class="group-label">分步工具：</span>
-            <button class="btn sm" data-matrix-mode="discover_group">🔍 仅探活查席位</button>
-            <button class="btn sm cyan" data-matrix-mode="handover" title="对无法接码的带空间中转号：先拉已接码产能号升 Owner 接管，再自行退位腾坑">🔄 换血退位</button>
-            <button class="btn sm cyan" data-matrix-mode="fill_seats">🧩 拉满空位</button>
-            <button class="btn sm purple-btn" data-matrix-mode="harvest">🔑 取全空间凭证</button>
-            <button id="btnStepRebind" class="btn sm">🔒 仅换 2FA</button>
-            <button id="btnCleanDead" class="btn sm danger" title="安全踢出并清理所有非受保护废号（自动保留空间最后入口）">🧹 清理废号</button>
+            <details class="more-tools-menu" id="moreToolsMenu">
+              <summary class="btn sm ghost">⚙ 更多工具（分步 / 素材 / 导出 / 并发）▾</summary>
+              <div class="more-tools-drawer">
+                <button id="btnMatrixQuota" class="btn sm cyan" data-matrix-mode="quota">📊 测全额度</button>
+                <button class="btn sm" data-matrix-mode="discover_group">🔍 仅探活查席位</button>
+                <button class="btn sm cyan" data-matrix-mode="handover">🔄 换血退位</button>
+                <button class="btn sm cyan" data-matrix-mode="fill_seats">🧩 拉满空位</button>
+                <button class="btn sm purple-btn" data-matrix-mode="harvest">🔑 取全空间凭证</button>
+                <button id="btnStepRebind" class="btn sm">🔒 仅换 2FA</button>
+                <button id="btnCleanDead" class="btn sm danger">🧹 清理废号</button>
+                <span class="switch-divider"></span>
+                <button id="btnViewMaterials" class="btn sm">📋 查看素材</button>
+                <button id="btnQuickExportMaterials" class="btn sm cyan">⬇ 导出素材</button>
+                <button id="btnOpenExportModal" class="btn sm">📦 导出凭证</button>
+                <span class="switch-divider"></span>
+                <label class="inline-check" title="开启后探活阶段会先换绑新2FA（默认关闭）">
+                  <input type="checkbox" id="chkAutoRebind2fa"> <span>顺便换2FA</span>
+                </label>
+                <label class="inline-field">
+                  <span>并发</span>
+                  <input id="batchConcurrency" type="number" min="1" max="64" value="3">
+                </label>
+                <label class="inline-field">
+                  <span>重试</span>
+                  <input id="batchRetry" type="number" min="0" max="5" value="2">
+                </label>
+              </div>
+            </details>
           </div>
           <div class="tool-btn-group">
             <select id="workspaceFilterSelect" class="filter-select" title="按工作空间筛选账号">
@@ -164,6 +177,22 @@
         </div>
       </div>
 
+      <!-- Live Global Run Log Panel -->
+      <div class="card live-log-card" id="liveLogCard">
+        <div class="live-log-head" id="liveLogHead">
+          <div class="live-log-left">
+            <span class="live-log-title">📜 实时运行日志</span>
+            <span class="live-log-preview" id="liveLogPreview">空闲 · 点击任意按钮后这里实时滚动进度</span>
+          </div>
+          <div class="live-log-actions">
+            <button id="btnCopyLiveLog" class="btn xs ghost" type="button">复制</button>
+            <button id="btnClearLiveLog" class="btn xs ghost" type="button">清空</button>
+            <button id="btnToggleLiveLog" class="btn xs ghost" type="button">展开</button>
+          </div>
+        </div>
+        <div class="live-log-body" id="liveLogBody" hidden></div>
+      </div>
+
       <!-- Unified Owner Pool & Codex Matrix Table -->
       <div class="card table-card">
         <div class="table-meta-bar">
@@ -172,16 +201,8 @@
               <button class="pill filter cview-btn active" data-cview="accounts" data-view-tab="accounts">👤 账号池</button>
               <button class="pill filter cview-btn" data-cview="matrix" data-view-tab="matrix">⚡ 凭证矩阵 <b id="cntMatrixBadge">0</b></button>
             </div>
-            <div id="accountCategoryBar" class="view-switch category-switch" title="按账号角色与状态筛选">
-              <button class="pill filter cat-btn active" data-pool-filter="all">全部</button>
-              <button class="pill filter cat-btn" data-pool-filter="worker">🟢 产能号 <b id="cntWorkerPool">0</b></button>
-              <button class="pill filter cat-btn" data-pool-filter="donor">🟠 中转号 <b id="cntDonorPool">0</b></button>
-              <button class="pill filter cat-btn" data-pool-filter="pending">🟡 待探测 <b id="cntPendingPool">0</b></button>
-              <button class="pill filter cat-btn" data-pool-filter="dead">🔴 废号 <b id="cntDeadPool">0</b></button>
-              <span class="switch-divider"></span>
-              <button class="pill filter cat-btn" data-pool-filter="needs_team" title="尚未加入任何工作空间">⏳ 待入空间</button>
-              <button class="pill filter cat-btn" data-pool-filter="unexported" title="已有凭证但尚未导出">📦 未导出</button>
-              <button class="pill filter cat-btn" data-pool-filter="failed" title="最近执行失败">⚠️ 异常</button>
+            <div id="accountCategoryBar" hidden>
+              <b id="cntWorkerPool">0</b><b id="cntDonorPool">0</b><b id="cntPendingPool">0</b><b id="cntDeadPool">0</b>
             </div>
             <span id="tableCountText">共 0 个账号</span>
             <span id="selectedHint" class="selected-hint" hidden>· 已勾选 <b id="selCountText">0</b> 个</span>
