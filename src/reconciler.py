@@ -9,6 +9,7 @@ Converges the entire account & workspace pool to maximum valid paid Codex creden
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import threading
 from typing import Any
 
@@ -127,13 +128,17 @@ class SeatReconciler:
         if not targets:
             self.matrix.log("推 Sub2API：没有找到可推送的付费空间 OAuth 凭证")
             return {"pushed": 0, "total": 0, "errors": []}
-        self.matrix.log(f"开始推送 {len(targets)} 条付费空间 Codex 凭证到 Sub2API...")
+        workers = max(1, min(5, int(cfg.concurrency or 4), len(targets)))
+        self.matrix.log(f"开始并发推送 {len(targets)} 条付费空间 Codex 凭证到 Sub2API（并发 {workers}）...")
         client = Sub2ApiClient(cfg)
         pushed = 0
         errors: list[str] = []
-        for r in targets:
+        lock = threading.Lock()
+
+        def _push_one(r: dict[str, Any]) -> None:
+            nonlocal pushed
             if self.matrix._stop_event.is_set():
-                break
+                return
             oauth = CodexOAuthResult(
                 email=r["email"],
                 access_token=r["access_token"],
@@ -162,11 +167,16 @@ class SeatReconciler:
                         sub2_error="",
                     )
                     self.matrix.log(f"✅ Sub2API 新建入池 #{new_id}：{r['email']} ({r['workspace_id'][:8]})")
-                pushed += 1
+                with lock:
+                    pushed += 1
             except Exception as exc:
                 self.db.upsert_seat_credential(r["email"], r["workspace_id"], sub2_status="error", sub2_error=str(exc)[:240])
-                errors.append(f"{r['email']} ({r['workspace_id'][:8]}): {exc}")
+                with lock:
+                    errors.append(f"{r['email']} ({r['workspace_id'][:8]}): {exc}")
                 self.matrix.log(f"❌ Sub2API 推送失败 {r['email']} ({r['workspace_id'][:8]})：{str(exc)[:140]}", level="WARNING")
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(_push_one, targets))
         self.matrix.log(f"🚀 Sub2API 推送完成：成功 {pushed} / 总计 {len(targets)}" + (f" · 失败 {len(errors)}" if errors else ""))
         return {"pushed": pushed, "total": len(targets), "errors": errors[:20]}
 

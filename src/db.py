@@ -414,6 +414,8 @@ class AccountDB:
                 );
                 CREATE INDEX IF NOT EXISTS idx_seat_ws ON seat_credentials(workspace_id, seat_status);
                 CREATE INDEX IF NOT EXISTS idx_seat_email ON seat_credentials(email);
+                CREATE INDEX IF NOT EXISTS idx_seat_email_status ON seat_credentials(email, seat_status);
+                CREATE INDEX IF NOT EXISTS idx_acclogs_aid_id ON account_logs(account_id, id DESC);
                 """
             )
             cols = {r[1] for r in conn.execute("PRAGMA table_info(child_accounts)").fetchall()}
@@ -423,6 +425,7 @@ class AccountDB:
                 conn.execute("ALTER TABLE child_accounts ADD COLUMN discovered_workspaces TEXT NOT NULL DEFAULT '[]'")
             if "account_health" not in cols:
                 conn.execute("ALTER TABLE child_accounts ADD COLUMN account_health TEXT NOT NULL DEFAULT 'healthy'")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_child_health_status ON child_accounts(account_health, status)")
             if "is_protected" not in cols:
                 conn.execute("ALTER TABLE child_accounts ADD COLUMN is_protected INTEGER NOT NULL DEFAULT 0")
             if "login_ok" not in cols:

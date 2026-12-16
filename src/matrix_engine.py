@@ -104,6 +104,7 @@ class MatrixEngine:
         self._lock = threading.RLock()
         self._run_lock = threading.Lock()
         self._stop_event = threading.Event()
+        self._email_locks: dict[str, threading.Lock] = {}
         self._logs: deque[dict[str, str]] = deque(maxlen=250)
         self.owner_pool = DynamicOwnerPool(settings, db, log_fn=lambda m, l="INFO": self.log(m, level=l))
         self._state: dict[str, Any] = {
@@ -114,6 +115,15 @@ class MatrixEngine:
             "last_run_at": "",
             "last_error": "",
         }
+
+    def _email_lock(self, email: str) -> threading.Lock:
+        key = str(email or "").strip().casefold()
+        with self._lock:
+            lk = self._email_locks.get(key)
+            if lk is None:
+                lk = threading.Lock()
+                self._email_locks[key] = lk
+            return lk
 
     def log(self, message: str, level: str = "INFO", *, notify: bool = True) -> None:
         text = str(message or "").strip()
@@ -628,6 +638,7 @@ class MatrixEngine:
         mothers_init = list_configured_mothers(self.settings)
         ws_filter_init = set(target_workspaces) if target_workspaces else None
         synced_wids: set[str] = set()
+        sync_profiles: list[str] = []
         for m in mothers_init:
             if not m.get("enabled", True):
                 continue
@@ -637,10 +648,18 @@ class MatrixEngine:
             if ws_filter_init is not None and wid_m not in ws_filter_init:
                 continue
             synced_wids.add(wid_m)
-            try:
-                self._sync_mother_fn(m["profile"], self.settings, self.db, router=self.proxy_router)
-            except Exception:
-                pass
+            sync_profiles.append(str(m["profile"]))
+        if sync_profiles:
+            def _sync_one_init(prof_name: str) -> None:
+                if self._stop_event.is_set():
+                    return
+                try:
+                    self._sync_mother_fn(prof_name, self.settings, self.db, router=self.proxy_router)
+                except Exception:
+                    pass
+
+            with ThreadPoolExecutor(max_workers=max(1, min(6, len(sync_profiles)))) as sp:
+                list(sp.map(_sync_one_init, sync_profiles))
         self.promote_existing_non_owners(target_workspaces)
         self.sync_workspace_members_to_matrix()
         mothers = list_configured_mothers(self.settings)
@@ -931,8 +950,31 @@ class MatrixEngine:
                 with lock:
                     errors.append(f"{email} ({wid[:8]}): {exc}")
 
-        with ThreadPoolExecutor(max_workers=max(1, min(concurrency, len(targets)))) as pool:
-            list(pool.map(_harvest_one, targets))
+        dead_or_blocked_emails: set[str] = set()
+
+        def _harvest_email_group(group_rows: list[dict[str, Any]]) -> None:
+            for row in group_rows:
+                if self._stop_event.is_set():
+                    break
+                em_low = str(row["email"]).strip().casefold()
+                with lock:
+                    skip_dead = em_low in dead_or_blocked_emails
+                if skip_dead:
+                    continue
+                with self._email_lock(em_low):
+                    _harvest_one(row)
+                    # Check if _harvest_one marked this account dead/oauth_blocked
+                    acc_chk = self.db.get_account_by_email(em_low, include_secrets=False, include_logs=False)
+                    if acc_chk and str(acc_chk.get("account_health") or "healthy").lower() != "healthy":
+                        with lock:
+                            dead_or_blocked_emails.add(em_low)
+
+        by_email: dict[str, list[dict[str, Any]]] = {}
+        for r in targets:
+            by_email.setdefault(str(r["email"]).strip().casefold(), []).append(r)
+
+        with ThreadPoolExecutor(max_workers=max(1, min(concurrency, len(by_email)))) as pool:
+            list(pool.map(_harvest_email_group, by_email.values()))
 
         return {"harvested": harvested, "abnormal": abnormal_cnt, "attempted": len(targets), "errors": errors[:20]}
 
@@ -1103,46 +1145,58 @@ class MatrixEngine:
                 return
             em = r["email"]
             wid = r["workspace_id"]
-            try:
-                q = self._probe_single_seat_quota(r, fetch_if_missing=True)
+            em_low = em.casefold()
+            with self._email_lock(em):
+                if self._stop_event.is_set():
+                    return
+                # Short-circuit: if this email was already confirmed DEAD on another seat, skip redundant login!
                 with probe_lock:
-                    checked += 1
-                if q is not None:
-                    prim = q.get("primary") or {}
-                    sec = q.get("secondary") or {}
-                    p5 = prim.get("remaining_percent")
-                    p7 = sec.get("remaining_percent")
-                    allowed = q.get("allowed", True)
-                    if kick_on_quota_exhausted and ((allowed is False) or (p5 is not None and int(p5) <= 0) or (p7 is not None and int(p7) <= 0)):
-                        self.db.upsert_seat_credential(em, wid, seat_status="abnormal", last_error="Codex 额度已耗尽")
+                    already_dead = em_low in confirmed_dead_emails
+                if already_dead:
+                    self.db.upsert_seat_credential(em, wid, seat_status="abnormal", last_error="账号已确认封号（联动标记）")
+                    with probe_lock:
+                        confirmed_abnormal_keys.add((em_low, wid))
+                    return
+                try:
+                    q = self._probe_single_seat_quota(r, fetch_if_missing=True)
+                    with probe_lock:
+                        checked += 1
+                    if q is not None:
+                        prim = q.get("primary") or {}
+                        sec = q.get("secondary") or {}
+                        p5 = prim.get("remaining_percent")
+                        p7 = sec.get("remaining_percent")
+                        allowed = q.get("allowed", True)
+                        if kick_on_quota_exhausted and ((allowed is False) or (p5 is not None and int(p5) <= 0) or (p7 is not None and int(p7) <= 0)):
+                            self.db.upsert_seat_credential(em, wid, seat_status="abnormal", last_error="Codex 额度已耗尽")
+                            with probe_lock:
+                                probed_abnormal += 1
+                                confirmed_abnormal_keys.add((em_low, wid))
+                        elif r.get("seat_status") == "abnormal":
+                            self.db.upsert_seat_credential(em, wid, seat_status="active", last_error="")
+                            self.log(f"复核通过，已恢复正常 {em} ({wid[:8]})")
+                except Exception as exc:
+                    is_abn, is_dead = _is_fatal_account_error(exc)
+                    if is_abn:
+                        self.db.upsert_seat_credential(em, wid, seat_status="abnormal", last_error=str(exc)[:260])
+                        if is_dead:
+                            acc = self.db.get_account_by_email(em, include_secrets=False, include_logs=False)
+                            if acc:
+                                self.db.update_fields(
+                                    acc["id"],
+                                    account_health="abnormal",
+                                    status="failed",
+                                    error_code=str(getattr(exc, "code", "") or "account_deactivated"),
+                                    message=str(exc)[:260],
+                                )
                         with probe_lock:
                             probed_abnormal += 1
-                            confirmed_abnormal_keys.add((em.casefold(), wid))
-                    elif r.get("seat_status") == "abnormal":
-                        self.db.upsert_seat_credential(em, wid, seat_status="active", last_error="")
-                        self.log(f"复核通过，已恢复正常 {em} ({wid[:8]})")
-            except Exception as exc:
-                is_abn, is_dead = _is_fatal_account_error(exc)
-                if is_abn:
-                    self.db.upsert_seat_credential(em, wid, seat_status="abnormal", last_error=str(exc)[:260])
-                    if is_dead:
-                        acc = self.db.get_account_by_email(em, include_secrets=False, include_logs=False)
-                        if acc:
-                            self.db.update_fields(
-                                acc["id"],
-                                account_health="abnormal",
-                                status="failed",
-                                error_code=str(getattr(exc, "code", "") or "account_deactivated"),
-                                message=str(exc)[:260],
-                            )
-                    with probe_lock:
-                        probed_abnormal += 1
-                        confirmed_abnormal_keys.add((em.casefold(), wid))
-                        if is_dead:
-                            confirmed_dead_emails.add(em.casefold())
-                    self.log(f"巡检确认{'废号' if is_dead else '异常'} {em} ({wid[:8]})：{str(exc)[:140]}", level="WARNING")
-                else:
-                    self.log(f"巡检跳过非致命错误（不踢）{em} ({wid[:8]})：{str(exc)[:120]}", level="WARNING")
+                            confirmed_abnormal_keys.add((em_low, wid))
+                            if is_dead:
+                                confirmed_dead_emails.add(em_low)
+                        self.log(f"巡检确认{'废号' if is_dead else '异常'} {em} ({wid[:8]})：{str(exc)[:140]}", level="WARNING")
+                    else:
+                        self.log(f"巡检跳过非致命错误（不踢）{em} ({wid[:8]})：{str(exc)[:120]}", level="WARNING")
 
         if to_probe:
             with ThreadPoolExecutor(max_workers=max(1, min(concurrency, len(to_probe)))) as pool:
@@ -1229,77 +1283,99 @@ class MatrixEngine:
             if pwid and pem:
                 enabled_by_ws.setdefault(pwid, set()).add(pem)
 
+        kick_lock = threading.Lock()
+        by_ws: dict[str, list[dict[str, Any]]] = {}
         for r in rows:
-            if self._stop_event.is_set():
-                break
-            em = str(r.get("email") or "").strip().casefold()
-            wid = str(r.get("workspace_id") or "").strip()
-            if not em or not wid or r.get("seat_status") == "kicked":
-                continue
-            acc_row = self.db.get_account_by_email(em, include_secrets=False, include_logs=False)
-            if acc_row and int(acc_row.get("is_protected") or 0):
-                skipped_protected += 1
-                self.db.append_log(
-                    acc_row["id"],
-                    f"账号已锁定防踢保护，跳过踢出空间 [{wid[:8]}]",
-                    level="WARNING",
-                )
-                continue
-            ws_enabled = enabled_by_ws.get(wid) or set()
-            if keep_last_owner and em in ws_enabled and len(ws_enabled - {em}) == 0:
-                skipped_protected += 1
-                aid_row = str(r.get("account_id") or "").strip()
-                if aid_row:
+            wid_k = str(r.get("workspace_id") or "").strip()
+            if wid_k:
+                by_ws.setdefault(wid_k, []).append(r)
+
+        def _kick_ws_bucket(ws_rows: list[dict[str, Any]]) -> None:
+            nonlocal kicked, skipped_protected
+            for r in ws_rows:
+                if self._stop_event.is_set():
+                    break
+                em = str(r.get("email") or "").strip().casefold()
+                wid = str(r.get("workspace_id") or "").strip()
+                if not em or not wid or r.get("seat_status") == "kicked":
+                    continue
+                acc_row = self.db.get_account_by_email(em, include_secrets=False, include_logs=False)
+                if acc_row and int(acc_row.get("is_protected") or 0):
+                    with kick_lock:
+                        skipped_protected += 1
                     self.db.append_log(
-                        aid_row,
-                        f"保留空间 [{wid[:8]}] 最后一个可用 Owner 入口，防止空间失联（先拉入其他健康号后再踢出）",
+                        acc_row["id"],
+                        f"账号已锁定防踢保护，跳过踢出空间 [{wid[:8]}]",
                         level="WARNING",
                     )
-                continue
-            try:
-                cands = pick_mother_candidates(self.settings, self.db, preferred=f"ws:{wid}")
-                cands_non_self = [
-                    p
-                    for p in cands
-                    if str((cfg_accounts.get(p) or {}).get("email") or "").strip().casefold() != em
-                ]
-                if cands_non_self:
-                    cands = cands_non_self + [p for p in cands if p not in cands_non_self]
-            except Exception as exc:
-                errors.append(f"踢出 {em} ({wid[:8]}): {exc}")
-                continue
-
-            kick_ok = False
-            last_k_err: Exception | None = None
-            for prof in cands:
-                try:
-                    self._kick_fn(prof, em, self.settings, router=self.proxy_router, db=self.db)
-                    self.db.upsert_seat_credential(em, wid, seat_status="kicked")
-                    kicked += 1
-                    self.log(f"已踢出异常/废号 {em} ← 空间 {wid[:8]}", level="WARNING")
-                    kicked_emails.add(em)
-                    affected_ws.add(wid)
-                    touched_mothers.add(prof)
-                    if wid in enabled_by_ws:
-                        enabled_by_ws[wid].discard(em)
-                    kick_ok = True
-                    break
-                except ProtocolError as exc:
-                    if exc.code == "protected_mother":
+                    continue
+                with kick_lock:
+                    ws_enabled = set(enabled_by_ws.get(wid) or set())
+                    is_last = keep_last_owner and em in ws_enabled and len(ws_enabled - {em}) == 0
+                if is_last:
+                    with kick_lock:
                         skipped_protected += 1
-                        kick_ok = True
-                        break
-                    if exc.code == "member_not_found":
-                        self.db.upsert_seat_credential(em, wid, seat_status="kicked")
-                        kicked_emails.add(em)
-                        affected_ws.add(wid)
-                        kick_ok = True
-                        break
-                    last_k_err = exc
+                    aid_row = str(r.get("account_id") or "").strip()
+                    if aid_row:
+                        self.db.append_log(
+                            aid_row,
+                            f"保留空间 [{wid[:8]}] 最后一个可用 Owner 入口，防止空间失联（先拉入其他健康号后再踢出）",
+                            level="WARNING",
+                        )
+                    continue
+                try:
+                    cands = pick_mother_candidates(self.settings, self.db, preferred=f"ws:{wid}")
+                    cands_non_self = [
+                        p
+                        for p in cands
+                        if str((cfg_accounts.get(p) or {}).get("email") or "").strip().casefold() != em
+                    ]
+                    if cands_non_self:
+                        cands = cands_non_self + [p for p in cands if p not in cands_non_self]
                 except Exception as exc:
-                    last_k_err = exc
-            if not kick_ok:
-                errors.append(f"踢出 {em} ({wid[:8]}): {last_k_err}")
+                    with kick_lock:
+                        errors.append(f"踢出 {em} ({wid[:8]}): {exc}")
+                    continue
+
+                kick_ok = False
+                last_k_err: Exception | None = None
+                for prof in cands:
+                    try:
+                        self._kick_fn(prof, em, self.settings, router=self.proxy_router, db=self.db)
+                        self.db.upsert_seat_credential(em, wid, seat_status="kicked")
+                        with kick_lock:
+                            kicked += 1
+                            kicked_emails.add(em)
+                            affected_ws.add(wid)
+                            touched_mothers.add(prof)
+                            if wid in enabled_by_ws:
+                                enabled_by_ws[wid].discard(em)
+                        self.log(f"已踢出异常/废号 {em} ← 空间 {wid[:8]}", level="WARNING")
+                        kick_ok = True
+                        break
+                    except ProtocolError as exc:
+                        if exc.code == "protected_mother":
+                            with kick_lock:
+                                skipped_protected += 1
+                            kick_ok = True
+                            break
+                        if exc.code == "member_not_found":
+                            self.db.upsert_seat_credential(em, wid, seat_status="kicked")
+                            with kick_lock:
+                                kicked_emails.add(em)
+                                affected_ws.add(wid)
+                            kick_ok = True
+                            break
+                        last_k_err = exc
+                    except Exception as exc:
+                        last_k_err = exc
+                if not kick_ok:
+                    with kick_lock:
+                        errors.append(f"踢出 {em} ({wid[:8]}): {last_k_err}")
+
+        if by_ws:
+            with ThreadPoolExecutor(max_workers=max(1, min(6, len(by_ws)))) as kp:
+                list(kp.map(_kick_ws_bucket, by_ws.values()))
 
         # Disable non-protected Mother profile entries belonging to kicked accounts if another Mother remains
         if kicked_emails:

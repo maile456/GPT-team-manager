@@ -399,8 +399,8 @@ def create_app(
                 while time.monotonic() < deadline:
                     new_ver = store.wait_for_change(ver, timeout=10.0)
                     if new_ver != ver:
-                        # Coalesce rapid concurrent worker bursts into 1 SSE frame
-                        time.sleep(0.05)
+                        # Coalesce rapid concurrent worker bursts (350ms window) to avoid SQLite/DOM thrashing
+                        time.sleep(0.35)
                         ver = store.version()
                         payload = _build_state_json_str(flt, search, ws)
                         yield f"event: state\ndata: {payload}\n\n"

@@ -67,6 +67,7 @@ class _ProxyStats:
     cooldown_until: float = 0.0
     last_used_at: float = 0.0
     last_latency_ms: int = 0
+    ewma_latency_ms: float = 0.0
     last_error: str = ""
 
 
@@ -96,13 +97,14 @@ class ProxyHealthRouter:
             search_set = fresh or candidates
             available = [p for p in search_set if self._entry(p).cooldown_until <= now]
             if available:
-                chosen = min(
-                    available,
-                    key=lambda p: (
-                        self._entry(p).consecutive_failures,
-                        self._entry(p).last_used_at,
-                    ),
-                )
+                # Balance LRU fairness with EWMA latency preference (bucket last_used_at into 3s windows so fast nodes win)
+                def _score(p: str) -> tuple[int, int, float, float]:
+                    st = self._entry(p)
+                    recency_bucket = int(st.last_used_at // 3.0) if st.last_used_at > 0 else 0
+                    lat_score = st.ewma_latency_ms if st.ewma_latency_ms > 0 else 900.0
+                    return (st.consecutive_failures, recency_bucket, lat_score, st.last_used_at)
+
+                chosen = min(available, key=_score)
             else:
                 chosen = min(
                     search_set,
@@ -121,7 +123,9 @@ class ProxyHealthRouter:
             st.cooldown_until = 0.0
             st.last_error = ""
             if latency_ms is not None and latency_ms >= 0:
-                st.last_latency_ms = int(latency_ms)
+                lat = int(latency_ms)
+                st.last_latency_ms = lat
+                st.ewma_latency_ms = float(lat) if st.ewma_latency_ms <= 0 else (0.7 * st.ewma_latency_ms + 0.3 * lat)
 
     def record_failure(
         self,
