@@ -9,6 +9,13 @@ from typing import Any, Callable
 
 from .config import Settings
 from .db import AccountDB, utc_now
+from .integrations import (
+    backup_database_and_config,
+    check_workspace_expiry_and_downgrade,
+    cleanup_stale_pending_invites,
+    restock_from_fetcher5020,
+    sync_materials_to_porter5030,
+)
 from .notifier import WebhookNotifier
 from .scheduler import TeamBatchScheduler
 from .team_bridge import (
@@ -54,6 +61,7 @@ class AutoManager:
         self._last_heal_mono: float = 0.0
         self._last_sub2_watch_mono: float = 0.0
         self._last_digest_day: str = ""
+        self._last_backup_day: str = ""
         self._state: dict[str, Any] = {
             "enabled": self.settings.get_bool("AUTO_MANAGE_ENABLED", False),
             "running_cycle": False,
@@ -88,6 +96,10 @@ class AutoManager:
                 "auto_sub2_reverse_heal": self.settings.get_bool("AUTO_SUB2_REVERSE_HEAL", True),
                 "auto_rotate_exhausted_7d": self.settings.get_bool("AUTO_ROTATE_EXHAUSTED_7D", False),
                 "auto_daily_digest": self.settings.get_bool("AUTO_DAILY_DIGEST", True),
+                "auto_clear_stale_invites": self.settings.get_bool("AUTO_CLEAR_STALE_INVITES", True),
+                "auto_sync_5030": self.settings.get_bool("AUTO_SYNC_5030", True),
+                "auto_restock_5020": self.settings.get_bool("AUTO_RESTOCK_5020", False),
+                "auto_daily_backup": self.settings.get_bool("AUTO_DAILY_BACKUP", True),
                 "auto_converge_on_import": self.settings.get_bool("AUTO_CONVERGE_ON_IMPORT", True),
                 "auto_heal_interval": self.settings.get_int("AUTO_HEAL_INTERVAL", 1800, minimum=120, maximum=86400),
                 "auto_rebind_2fa": self.settings.get_bool("AUTO_REBIND_2FA", False),
@@ -254,6 +266,46 @@ class AutoManager:
                             self._matrix_engine.owner_pool.reconcile_entries()
                         except Exception:
                             pass
+                    # 1. Reclaim stale/abnormal pending invites before filling seats
+                    if self.settings.get_bool("AUTO_CLEAR_STALE_INVITES", True):
+                        try:
+                            cleanup_stale_pending_invites(
+                                self.settings,
+                                self.db,
+                                router=getattr(self.scheduler, "proxy_router", None),
+                                log_fn=lambda m, _l="INFO": self._log(m),
+                            )
+                        except Exception as exc:
+                            errors.append(f"清理挂起邀请: {exc}")
+                    # 2. Check workspace expiry & auto-decommission downgraded workspaces
+                    try:
+                        check_workspace_expiry_and_downgrade(
+                            self.settings,
+                            self.db,
+                            reconciler=self._reconciler,
+                            notifier=self.notifier,
+                            log_fn=lambda m, _l="INFO": self._log(m),
+                        )
+                    except Exception as exc:
+                        errors.append(f"空间到期检查: {exc}")
+                    # 3. Optional auto-restock from 5020 when healthy pool drops below watermark
+                    if self.settings.get_bool("AUTO_RESTOCK_5020", False):
+                        try:
+                            watermark = self.settings.get_int("AUTO_RESTOCK_WATERMARK", 6, minimum=1, maximum=100)
+                            healthy_cnt = sum(
+                                1
+                                for a in self.db.list_accounts(filter_mode="all", limit=2000, include_secrets=False, include_logs=False)
+                                if str(a.get("account_health") or "healthy").strip().lower() == "healthy"
+                            )
+                            if healthy_cnt < watermark:
+                                restock_from_fetcher5020(
+                                    self.settings,
+                                    self.db,
+                                    max_pull=max(1, watermark - healthy_cnt),
+                                    log_fn=lambda m, _l="INFO": self._log(m),
+                                )
+                        except Exception as exc:
+                            errors.append(f"5020自动补货: {exc}")
                     # Proactively refresh tokens expiring within 24h
                     if hasattr(self._reconciler, "refresh_expiring_tokens"):
                         try:
@@ -419,6 +471,20 @@ class AutoManager:
             summary = (
                 f"同步母号 {mothers_synced} · 续期 {mothers_healed} · 升Owner {owners_promoted} · 自动入队子号 {children_queued}"
             )
+            # Incremental sync healthy 2FA materials to 5030 Porter (if configured)
+            if self.settings.get_bool("AUTO_SYNC_5030", True) and self.settings.get("PORTER_5030_BASE", "").strip():
+                try:
+                    sync_materials_to_porter5030(self.settings, self.db, log_fn=lambda m, _l="INFO": self._log(m))
+                except Exception:
+                    pass
+            # Daily rolling SQLite + config.json online hot backup
+            today_str = datetime.now().strftime("%Y-%m-%d")
+            if self.settings.get_bool("AUTO_DAILY_BACKUP", True) and self._last_backup_day != today_str:
+                try:
+                    self._last_backup_day = today_str
+                    backup_database_and_config(self.settings, retain_days=7, log_fn=lambda m, _l="INFO": self._log(m))
+                except Exception:
+                    pass
             # Proxy pool health & Daily Digest Webhook notifications
             if self.notifier.is_enabled():
                 try:

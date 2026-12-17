@@ -165,6 +165,91 @@ class AutomationV2Tests(unittest.TestCase):
         # Crucially, tired@example.com must remain healthy (not marked dead!)
         self.assertEqual(self.db.get_account_by_email("tired@example.com")["account_health"], "healthy")
 
+    def test_integrations_stale_invites_backup_5030_5020_and_expiry(self) -> None:
+        import json as _json
+        from teamctl import config as team_config
+        from src.integrations import (
+            backup_database_and_config,
+            check_workspace_expiry_and_downgrade,
+            cleanup_stale_pending_invites,
+            restock_from_fetcher5020,
+            sync_materials_to_porter5030,
+        )
+
+        # 1. Backup (ensure DB file is initialized first)
+        self.db.stats()
+        cfg_file = self.tmp / "team_cfg.json"
+        cfg_file.write_text(_json.dumps({"active": "m1", "accounts": {"m1": {"account_id": "ws-old", "plan_type": "team", "enabled": True}}}), encoding="utf-8")
+        with patch.object(team_config, "CONFIG_FILE", cfg_file):
+            bk = backup_database_and_config(self.settings, retain_days=7)
+        self.assertTrue(bk["ok"])
+        self.assertTrue(Path(bk["db_backup"]).is_file())
+        self.assertTrue(Path(bk["config_backup"]).is_file())
+
+        # 2. Stale pending invite cleanup (revokes dead email + old invite, keeps fresh healthy invite)
+        self.db.import_lines("deadinv@example.com----P1----JBSWY3DPEHPK3PXP\nfresh@example.com----P2----JBSWY3DPEHPK3PXP")
+        dead_a = self.db.get_account_by_email("deadinv@example.com")
+        self.db.update_fields(dead_a["id"], account_health="abnormal")
+        self.db.upsert_mother_snapshot(
+            {
+                "profile": "m1",
+                "account_id": "ws-old",
+                "enabled": True,
+                "plan_type": "team",
+                "invites": [
+                    {"email_address": "deadinv@example.com", "created_time": "2099-01-01T00:00:00Z"},
+                    {"email_address": "old@example.com", "created_time": "2020-01-01T00:00:00Z"},
+                    {"email_address": "fresh@example.com", "created_time": "2099-01-01T00:00:00Z"},
+                ],
+            }
+        )
+        revoked_calls: list[list[str]] = []
+
+        def fake_clear(prof, settings, router=None, db=None, emails=None):
+            revoked_calls.append(list(emails or []))
+            return {"revoked": len(emails or [])}
+
+        with patch.object(team_config, "CONFIG_FILE", cfg_file), patch.object(team_config, "CONFIG_DIR", self.tmp):
+            r_inv = cleanup_stale_pending_invites(self.settings, self.db, max_age_minutes=10, clear_fn=fake_clear)
+        self.assertEqual(r_inv["revoked"], 2)
+        self.assertEqual(set(revoked_calls[0]), {"deadinv@example.com", "old@example.com"})
+
+        # 3. 5030 material sync
+        self.settings.update_env({"PORTER_5030_BASE": "http://127.0.0.1:5030"})
+        posted: list[dict] = []
+
+        class FakeSess:
+            def post(self, url, json=None, data=None, timeout=10.0):
+                if "/api/accounts/import" in url:
+                    posted.append(json)
+                    return SimpleNamespace(status_code=200, json=lambda: {"added": 1, "updated": 0}, text="ok")
+                return SimpleNamespace(status_code=200, json=lambda: {"ok": True}, text="ok")
+
+            def get(self, url, timeout=10.0):
+                if "/api/accounts?" in url:
+                    return SimpleNamespace(status_code=200, json=lambda: {"accounts": [{"id": "a99", "email": "new5020@example.com", "status": "success"}]})
+                return SimpleNamespace(status_code=200, json=lambda: {"line": "new5020@example.com----P9----JBSWY3DPEHPK3PXP"})
+
+        r_5030 = sync_materials_to_porter5030(self.settings, self.db, force=True, http_session=FakeSess())
+        self.assertTrue(r_5030["ok"])
+        self.assertEqual(r_5030["synced"], 1)
+        self.assertIn("fresh@example.com----P2----JBSWY3DPEHPK3PXP", posted[0]["text"])
+        self.assertNotIn("deadinv@example.com", posted[0]["text"])
+
+        # 4. 5020 auto-restock
+        self.settings.update_env({"FETCHER_5020_BASE": "http://127.0.0.1:5020"})
+        r_5020 = restock_from_fetcher5020(self.settings, self.db, max_pull=2, http_session=FakeSess())
+        self.assertTrue(r_5020["ok"])
+        self.assertEqual(r_5020["imported"], 1)
+        self.assertIsNotNone(self.db.get_account_by_email("new5020@example.com"))
+
+        # 5. Workspace downgraded to free -> auto-decommission
+        self.db.upsert_mother_snapshot({"profile": "m1", "account_id": "ws-old", "enabled": True, "plan_type": "free"})
+        with patch.object(team_config, "CONFIG_FILE", cfg_file), patch.object(team_config, "CONFIG_DIR", self.tmp):
+            r_exp = check_workspace_expiry_and_downgrade(self.settings, self.db)
+        self.assertEqual(r_exp["decommissioned"], ["ws-old"])
+        self.assertFalse(_json.loads(cfg_file.read_text(encoding="utf-8"))["accounts"]["m1"]["enabled"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -392,12 +392,26 @@
             <span>定期清废巡检间隔 (秒)</span>
             <input id="cfgAutoHealInterval" type="number" min="120" max="86400" value="1800">
           </label>
+          <label>
+            <span>5030 素材同步地址 (PORTER_5030_BASE)</span>
+            <input id="cfgPorter5030Base" type="text" placeholder="http://127.0.0.1:5030">
+          </label>
+          <label>
+            <span>5020 自动补货地址 (FETCHER_5020_BASE)</span>
+            <input id="cfgFetcher5020Base" type="text" placeholder="http://127.0.0.1:5020">
+          </label>
+          <label>
+            <span>低水位补货阈值 (健康号少于此数时补货)</span>
+            <input id="cfgRestockWatermark" type="number" min="1" max="100" value="6">
+          </label>
           <label style="grid-column:1 / -1">
             <span>Webhook 战报/告警通知地址（飞书 / 钉钉 / 企业微信 / Telegram / 通用 JSON）</span>
-            <div style="display:flex;gap:8px;align-items:center">
-              <input id="cfgWebhookUrl" type="text" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." style="flex:1">
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <input id="cfgWebhookUrl" type="text" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." style="flex:1;min-width:240px">
               <button id="btnTestWebhook" type="button" class="btn sm">🔔 测试通知</button>
               <button id="btnCleanDeadSub2" type="button" class="btn sm">🧹 清Sub2废号</button>
+              <button id="btnSync5030Now" type="button" class="btn sm">🔁 同步2FA到5030</button>
+              <button id="btnBackupNow" type="button" class="btn sm">💾 立即热备</button>
             </div>
           </label>
           <div style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted);grid-column:1 / -1">
@@ -410,6 +424,10 @@
               <label class="inline-check"><input id="cfgAutoSub2" type="checkbox" checked> <span>自动推送 Sub2API</span></label>
               <label class="inline-check"><input id="cfgAutoDeleteDeadSub2" type="checkbox" checked> <span>踢废号时自动清理 Sub2API 死号</span></label>
               <label class="inline-check"><input id="cfgAutoSub2ReverseHeal" type="checkbox" checked> <span>Sub2API 反向故障秒级自愈</span></label>
+              <label class="inline-check"><input id="cfgAutoClearStaleInvites" type="checkbox" checked> <span>超时/异常挂起邀请自动撤销</span></label>
+              <label class="inline-check"><input id="cfgAutoSync5030" type="checkbox" checked> <span>自动同步健康号2FA到5030</span></label>
+              <label class="inline-check"><input id="cfgAutoRestock5020" type="checkbox"> <span>低水位自动从5020补货</span></label>
+              <label class="inline-check"><input id="cfgAutoDailyBackup" type="checkbox" checked> <span>每日自动热备数据库与配置</span></label>
               <label class="inline-check"><input id="cfgAutoRotate7d" type="checkbox"> <span>7d周额度打空自动轮换替补</span></label>
               <label class="inline-check"><input id="cfgAutoDailyDigest" type="checkbox" checked> <span>每日运行日报 (Webhook)</span></label>
               <label class="inline-check"><input id="cfgAutoConvergeImport" type="checkbox" checked> <span>导入新号后自动触发收敛</span></label>
@@ -853,6 +871,6 @@
 
   <div id="toast" class="toast" hidden></div>
   <script src="/static/api.js?v=20261213_14"></script>
-  <script src="/static/app.js?v=20261217_3"></script>
+  <script src="/static/app.js?v=20261217_4"></script>
 </body>
 </html>

@@ -1205,6 +1205,13 @@ def create_app(
                     "AUTO_SUB2_REVERSE_HEAL": settings.get_bool("AUTO_SUB2_REVERSE_HEAL", True),
                     "AUTO_ROTATE_EXHAUSTED_7D": settings.get_bool("AUTO_ROTATE_EXHAUSTED_7D", False),
                     "AUTO_DAILY_DIGEST": settings.get_bool("AUTO_DAILY_DIGEST", True),
+                    "AUTO_CLEAR_STALE_INVITES": settings.get_bool("AUTO_CLEAR_STALE_INVITES", True),
+                    "AUTO_SYNC_5030": settings.get_bool("AUTO_SYNC_5030", True),
+                    "PORTER_5030_BASE": settings.get("PORTER_5030_BASE", ""),
+                    "AUTO_RESTOCK_5020": settings.get_bool("AUTO_RESTOCK_5020", False),
+                    "AUTO_RESTOCK_WATERMARK": settings.get_int("AUTO_RESTOCK_WATERMARK", 6, minimum=1, maximum=100),
+                    "FETCHER_5020_BASE": settings.get("FETCHER_5020_BASE", ""),
+                    "AUTO_DAILY_BACKUP": settings.get_bool("AUTO_DAILY_BACKUP", True),
                     "AUTO_CONVERGE_ON_IMPORT": settings.get_bool("AUTO_CONVERGE_ON_IMPORT", True),
                     "AUTO_HEAL_INTERVAL": settings.get_int("AUTO_HEAL_INTERVAL", 1800, minimum=120, maximum=86400),
                     "AUTO_MATRIX_MODE": settings.get_bool("AUTO_MATRIX_MODE", False),
@@ -1242,6 +1249,9 @@ def create_app(
             "AUTO_CHILD_BATCH_LIMIT",
             "AUTO_HEAL_INTERVAL",
             "WEBHOOK_URL",
+            "PORTER_5030_BASE",
+            "FETCHER_5020_BASE",
+            "AUTO_RESTOCK_WATERMARK",
         )
         for k in allowed_keys:
             if k in body:
@@ -1256,6 +1266,10 @@ def create_app(
             "AUTO_SUB2_REVERSE_HEAL",
             "AUTO_ROTATE_EXHAUSTED_7D",
             "AUTO_DAILY_DIGEST",
+            "AUTO_CLEAR_STALE_INVITES",
+            "AUTO_SYNC_5030",
+            "AUTO_RESTOCK_5020",
+            "AUTO_DAILY_BACKUP",
             "AUTO_CONVERGE_ON_IMPORT",
             "AUTO_MATRIX_MODE",
             "AUTO_CROSS_JOIN",
@@ -1511,6 +1525,43 @@ def create_app(
 
         res = send_webhook(url, "Webhook 连通性测试", "GPT Team Manager 自动化通知通道配置成功。", level="success")
         return jsonify(res), (200 if res.get("ok") else 400)
+
+    @app.route("/api/integrations/sync-5030", methods=["POST"])
+    def api_sync_5030():
+        from .integrations import sync_materials_to_porter5030
+
+        res = sync_materials_to_porter5030(settings, store, force=True, log_fn=lambda m, l="INFO": matrix.log(m, level=l))
+        return jsonify(res), (200 if res.get("ok") else 400)
+
+    @app.route("/api/integrations/restock-5020", methods=["POST"])
+    def api_restock_5020():
+        from .integrations import restock_from_fetcher5020
+
+        body = request.get_json(silent=True) or {}
+        cnt = max(1, min(20, int(body.get("count") or 2)))
+        res = restock_from_fetcher5020(settings, store, max_pull=cnt, log_fn=lambda m, l="INFO": matrix.log(m, level=l))
+        if int(res.get("imported") or 0) > 0:
+            auto_mgr.notify_accounts_imported(int(res["imported"]))
+        return jsonify(res), (200 if res.get("ok") else 400)
+
+    @app.route("/api/integrations/backup-now", methods=["POST"])
+    def api_backup_now():
+        from .integrations import backup_database_and_config
+
+        res = backup_database_and_config(settings, retain_days=7, log_fn=lambda m, l="INFO": matrix.log(m, level=l))
+        return jsonify(res)
+
+    @app.route("/api/integrations/clear-stale-invites", methods=["POST"])
+    def api_clear_stale_invites():
+        from .integrations import cleanup_stale_pending_invites
+
+        res = cleanup_stale_pending_invites(
+            settings,
+            store,
+            router=runner.proxy_router,
+            log_fn=lambda m, l="INFO": matrix.log(m, level=l),
+        )
+        return jsonify({"ok": True, **res})
 
     @app.route("/api/matrix/export", methods=["POST"])
     def api_matrix_export():

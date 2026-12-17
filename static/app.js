@@ -1163,6 +1163,9 @@
     if ($("#cfgAutoBatchLimit")) $("#cfgAutoBatchLimit").value = s.AUTO_CHILD_BATCH_LIMIT || 10;
     if ($("#cfgAutoHealInterval")) $("#cfgAutoHealInterval").value = s.AUTO_HEAL_INTERVAL || 1800;
     if ($("#cfgWebhookUrl")) $("#cfgWebhookUrl").value = s.WEBHOOK_URL || "";
+    if ($("#cfgPorter5030Base")) $("#cfgPorter5030Base").value = s.PORTER_5030_BASE || "";
+    if ($("#cfgFetcher5020Base")) $("#cfgFetcher5020Base").value = s.FETCHER_5020_BASE || "";
+    if ($("#cfgRestockWatermark")) $("#cfgRestockWatermark").value = s.AUTO_RESTOCK_WATERMARK || 6;
     if ($("#cfgAutoEnabled")) $("#cfgAutoEnabled").checked = Boolean(s.AUTO_MANAGE_ENABLED);
     if ($("#cfgAutoMotherSync")) $("#cfgAutoMotherSync").checked = s.AUTO_MOTHER_SYNC !== false;
     if ($("#cfgAutoPromote")) $("#cfgAutoPromote").checked = s.AUTO_PROMOTE_OWNERS !== false;
@@ -1171,6 +1174,10 @@
     if ($("#chkAutoSub2")) $("#chkAutoSub2").checked = s.AUTO_PUSH_SUB2 !== false;
     if ($("#cfgAutoDeleteDeadSub2")) $("#cfgAutoDeleteDeadSub2").checked = s.AUTO_DELETE_DEAD_SUB2 !== false;
     if ($("#cfgAutoSub2ReverseHeal")) $("#cfgAutoSub2ReverseHeal").checked = s.AUTO_SUB2_REVERSE_HEAL !== false;
+    if ($("#cfgAutoClearStaleInvites")) $("#cfgAutoClearStaleInvites").checked = s.AUTO_CLEAR_STALE_INVITES !== false;
+    if ($("#cfgAutoSync5030")) $("#cfgAutoSync5030").checked = s.AUTO_SYNC_5030 !== false;
+    if ($("#cfgAutoRestock5020")) $("#cfgAutoRestock5020").checked = Boolean(s.AUTO_RESTOCK_5020);
+    if ($("#cfgAutoDailyBackup")) $("#cfgAutoDailyBackup").checked = s.AUTO_DAILY_BACKUP !== false;
     if ($("#cfgAutoRotate7d")) $("#cfgAutoRotate7d").checked = Boolean(s.AUTO_ROTATE_EXHAUSTED_7D);
     if ($("#cfgAutoDailyDigest")) $("#cfgAutoDailyDigest").checked = s.AUTO_DAILY_DIGEST !== false;
     if ($("#cfgAutoConvergeImport")) $("#cfgAutoConvergeImport").checked = s.AUTO_CONVERGE_ON_IMPORT !== false;
@@ -2469,12 +2476,19 @@
             AUTO_CHILD_BATCH_LIMIT: Number($("#cfgAutoBatchLimit")?.value || 10),
             AUTO_HEAL_INTERVAL: Number($("#cfgAutoHealInterval")?.value || 1800),
             WEBHOOK_URL: ($("#cfgWebhookUrl")?.value || "").trim(),
+            PORTER_5030_BASE: ($("#cfgPorter5030Base")?.value || "").trim(),
+            FETCHER_5020_BASE: ($("#cfgFetcher5020Base")?.value || "").trim(),
+            AUTO_RESTOCK_WATERMARK: Number($("#cfgRestockWatermark")?.value || 6),
             AUTO_MOTHER_SYNC: $("#cfgAutoMotherSync") ? Boolean($("#cfgAutoMotherSync").checked) : true,
             AUTO_PROMOTE_OWNERS: $("#cfgAutoPromote") ? Boolean($("#cfgAutoPromote").checked) : true,
             AUTO_PROCESS_CHILDREN: $("#cfgAutoChildren") ? Boolean($("#cfgAutoChildren").checked) : true,
             AUTO_PUSH_SUB2: Boolean($("#cfgAutoSub2")?.checked),
             AUTO_DELETE_DEAD_SUB2: $("#cfgAutoDeleteDeadSub2") ? Boolean($("#cfgAutoDeleteDeadSub2").checked) : true,
             AUTO_SUB2_REVERSE_HEAL: $("#cfgAutoSub2ReverseHeal") ? Boolean($("#cfgAutoSub2ReverseHeal").checked) : true,
+            AUTO_CLEAR_STALE_INVITES: $("#cfgAutoClearStaleInvites") ? Boolean($("#cfgAutoClearStaleInvites").checked) : true,
+            AUTO_SYNC_5030: $("#cfgAutoSync5030") ? Boolean($("#cfgAutoSync5030").checked) : true,
+            AUTO_RESTOCK_5020: Boolean($("#cfgAutoRestock5020")?.checked),
+            AUTO_DAILY_BACKUP: $("#cfgAutoDailyBackup") ? Boolean($("#cfgAutoDailyBackup").checked) : true,
             AUTO_ROTATE_EXHAUSTED_7D: Boolean($("#cfgAutoRotate7d")?.checked),
             AUTO_DAILY_DIGEST: $("#cfgAutoDailyDigest") ? Boolean($("#cfgAutoDailyDigest").checked) : true,
             AUTO_CONVERGE_ON_IMPORT: $("#cfgAutoConvergeImport") ? Boolean($("#cfgAutoConvergeImport").checked) : true,
@@ -2508,6 +2522,24 @@
         const res = await api("/api/sub2/cleanup-dead", { method: "POST", body: {} });
         showToast(`🧹 已清理 ${res.cleaned || 0} / ${res.total || 0} 条 Sub2API 废号记录`);
         await fetchState();
+      } catch (e) {
+        showToast(e.message, "err");
+      }
+    });
+
+    $("#btnSync5030Now")?.addEventListener("click", async () => {
+      try {
+        const res = await api("/api/integrations/sync-5030", { method: "POST", body: {} });
+        showToast(res.ok ? `🔁 已同步 ${res.synced || 0} 条 2FA 素材至 5030` : (res.error || "同步失败"), res.ok ? "ok" : "err");
+      } catch (e) {
+        showToast(e.message, "err");
+      }
+    });
+
+    $("#btnBackupNow")?.addEventListener("click", async () => {
+      try {
+        const res = await api("/api/integrations/backup-now", { method: "POST", body: {} });
+        showToast(res.ok ? `💾 已完成在线热备 (${(res.db_backup || "").split(/[\\/]/).pop()})` : "备份失败");
       } catch (e) {
         showToast(e.message, "err");
       }
