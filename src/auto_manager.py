@@ -9,6 +9,7 @@ from typing import Any, Callable
 
 from .config import Settings
 from .db import AccountDB, utc_now
+from .notifier import WebhookNotifier
 from .scheduler import TeamBatchScheduler
 from .team_bridge import (
     list_configured_mothers,
@@ -42,6 +43,7 @@ class AutoManager:
         self._mother_promote_fn = mother_promote_fn or mother_promote_all
         self._matrix_engine = matrix_engine
         self._reconciler = reconciler
+        self.notifier = WebhookNotifier(settings)
 
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
@@ -49,11 +51,13 @@ class AutoManager:
         self._cycle_lock = threading.Lock()
         self._events: deque[str] = deque(maxlen=50)
         self._cooldowns: dict[str, float] = {}
+        self._last_heal_mono: float = 0.0
         self._state: dict[str, Any] = {
             "enabled": self.settings.get_bool("AUTO_MANAGE_ENABLED", False),
             "running_cycle": False,
             "interval_seconds": self.settings.get_int("AUTO_MANAGE_INTERVAL", 120, minimum=20, maximum=3600),
             "last_run_at": "",
+            "last_heal_at": "",
             "last_summary": "",
             "last_error": "",
         }
@@ -78,12 +82,29 @@ class AutoManager:
                 "auto_process_children": self.settings.get_bool("AUTO_PROCESS_CHILDREN", True),
                 "auto_child_batch_limit": self.settings.get_int("AUTO_CHILD_BATCH_LIMIT", 10, minimum=1, maximum=100),
                 "auto_push_sub2": self.settings.get_bool("AUTO_PUSH_SUB2", True),
+                "auto_delete_dead_sub2": self.settings.get_bool("AUTO_DELETE_DEAD_SUB2", True),
+                "auto_converge_on_import": self.settings.get_bool("AUTO_CONVERGE_ON_IMPORT", True),
+                "auto_heal_interval": self.settings.get_int("AUTO_HEAL_INTERVAL", 1800, minimum=120, maximum=86400),
                 "auto_rebind_2fa": self.settings.get_bool("AUTO_REBIND_2FA", False),
+                "webhook_enabled": self.notifier.is_enabled(),
                 "last_run_at": str(self._state.get("last_run_at") or ""),
+                "last_heal_at": str(self._state.get("last_heal_at") or ""),
                 "last_summary": str(self._state.get("last_summary") or ""),
                 "last_error": str(self._state.get("last_error") or ""),
                 "events": list(self._events),
             }
+
+    def notify_accounts_imported(self, added_count: int) -> bool:
+        """Wake up background auto-manager immediately after importing new accounts."""
+        if int(added_count or 0) <= 0:
+            return False
+        if not self.settings.get_bool("AUTO_MANAGE_ENABLED", False):
+            return False
+        if not self.settings.get_bool("AUTO_CONVERGE_ON_IMPORT", True):
+            return False
+        self._log(f"📥 检测到新导入 {added_count} 个账号，立即唤醒自动收敛巡检...")
+        self.wake_now()
+        return True
 
     def set_enabled(self, enabled: bool) -> dict[str, Any]:
         on = bool(enabled)
@@ -223,6 +244,20 @@ class AutoManager:
                     cross = self.settings.get_bool("AUTO_CROSS_JOIN", True)
                     kick_q = self.settings.get_bool("AUTO_KICK_QUOTA", False)
                     conc = self.settings.get_int("MAX_CONCURRENCY", 3, minimum=1, maximum=32)
+                    if self._matrix_engine is not None and hasattr(self._matrix_engine, "owner_pool"):
+                        try:
+                            self._matrix_engine.owner_pool.reconcile_entries()
+                        except Exception:
+                            pass
+                    # Proactively refresh tokens expiring within 24h
+                    if hasattr(self._reconciler, "refresh_expiring_tokens"):
+                        try:
+                            ref_res = self._reconciler.refresh_expiring_tokens(concurrency=conc)
+                            if int(ref_res.get("refreshed") or 0) > 0:
+                                self._log(f"🔄 自动续期临近过期凭证 {ref_res['refreshed']} 条")
+                        except Exception as exc:
+                            errors.append(f"自动续期: {exc}")
+
                     res_m = self._reconciler.run_full(
                         allow_cross_join=cross,
                         kick_on_quota_exhausted=kick_q,
@@ -231,6 +266,45 @@ class AutoManager:
                     )
                     if res_m.get("summary"):
                         self._log(f"自动收敛巡检: {res_m['summary']}")
+
+                    # Periodic deep heal & dead-seat purge + backfill + Sub2 cleanup
+                    heal_interval = self.settings.get_int("AUTO_HEAL_INTERVAL", 1800, minimum=120, maximum=86400)
+                    now_mono = time.monotonic()
+                    if (
+                        self._matrix_engine is not None
+                        and not self._stop_event.is_set()
+                        and (self._last_heal_mono <= 0 or (now_mono - self._last_heal_mono) >= float(heal_interval))
+                    ):
+                        self._last_heal_mono = now_mono
+                        h_res = self._matrix_engine.heal_and_replace_abnormal(
+                            kick_on_quota_exhausted=kick_q,
+                            backfill=True,
+                            allow_cross_join=cross,
+                            concurrency=conc,
+                        )
+                        cleaned_s2 = 0
+                        pushed_s2 = 0
+                        if self.settings.get_bool("AUTO_DELETE_DEAD_SUB2", True) and hasattr(self._reconciler, "cleanup_dead_sub2_accounts"):
+                            cleaned_s2 = int((self._reconciler.cleanup_dead_sub2_accounts() or {}).get("cleaned") or 0)
+                        if auto_sub2 and (int(h_res.get("harvested") or 0) > 0 or int(h_res.get("backfilled") or 0) > 0):
+                            pushed_s2 = int((self._reconciler.push_unpushed_to_sub2() or {}).get("pushed") or 0)
+                        with self._lock:
+                            self._state["last_heal_at"] = utc_now()
+                        h_msg = (
+                            f"定期清废巡检: 巡检 {h_res.get('checked', 0)} · 踢废 {h_res.get('kicked', 0)} · "
+                            f"补位 {h_res.get('backfilled', 0)} · 取凭证 {h_res.get('harvested', 0)}"
+                            + (f" · 清Sub2 {cleaned_s2}" if cleaned_s2 else "")
+                            + (f" · 推Sub2 {pushed_s2}" if pushed_s2 else "")
+                        )
+                        self._log(h_msg)
+                        if int(h_res.get("kicked") or 0) > 0 or int(h_res.get("backfilled") or 0) > 0:
+                            self.notifier.notify(
+                                "自动清废与补位战报",
+                                h_msg,
+                                level="warning" if int(h_res.get("kicked") or 0) > 0 else "success",
+                                dedup_key="auto_heal_report",
+                                cooldown_seconds=300.0,
+                            )
                 except Exception as exc:
                     errors.append(f"自动收敛巡检: {exc}")
             elif auto_matrix and self._matrix_engine is not None and not self._matrix_engine.status().get("active"):

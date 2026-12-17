@@ -1161,12 +1161,16 @@
 
     if ($("#cfgAutoInterval")) $("#cfgAutoInterval").value = s.AUTO_MANAGE_INTERVAL || 120;
     if ($("#cfgAutoBatchLimit")) $("#cfgAutoBatchLimit").value = s.AUTO_CHILD_BATCH_LIMIT || 10;
+    if ($("#cfgAutoHealInterval")) $("#cfgAutoHealInterval").value = s.AUTO_HEAL_INTERVAL || 1800;
+    if ($("#cfgWebhookUrl")) $("#cfgWebhookUrl").value = s.WEBHOOK_URL || "";
     if ($("#cfgAutoEnabled")) $("#cfgAutoEnabled").checked = Boolean(s.AUTO_MANAGE_ENABLED);
     if ($("#cfgAutoMotherSync")) $("#cfgAutoMotherSync").checked = s.AUTO_MOTHER_SYNC !== false;
     if ($("#cfgAutoPromote")) $("#cfgAutoPromote").checked = s.AUTO_PROMOTE_OWNERS !== false;
     if ($("#cfgAutoChildren")) $("#cfgAutoChildren").checked = s.AUTO_PROCESS_CHILDREN !== false;
     if ($("#cfgAutoSub2")) $("#cfgAutoSub2").checked = s.AUTO_PUSH_SUB2 !== false;
     if ($("#chkAutoSub2")) $("#chkAutoSub2").checked = s.AUTO_PUSH_SUB2 !== false;
+    if ($("#cfgAutoDeleteDeadSub2")) $("#cfgAutoDeleteDeadSub2").checked = s.AUTO_DELETE_DEAD_SUB2 !== false;
+    if ($("#cfgAutoConvergeImport")) $("#cfgAutoConvergeImport").checked = s.AUTO_CONVERGE_ON_IMPORT !== false;
     if ($("#cfgAutoMatrixMode")) $("#cfgAutoMatrixMode").checked = Boolean(s.AUTO_MATRIX_MODE);
     if ($("#cfgAutoCrossJoin")) $("#cfgAutoCrossJoin").checked = s.AUTO_CROSS_JOIN !== false;
     if ($("#cfgAutoRebind2fa")) $("#cfgAutoRebind2fa").checked = Boolean(s.AUTO_REBIND_2FA);
@@ -2460,10 +2464,14 @@
             AUTO_MANAGE_ENABLED: Boolean($("#cfgAutoEnabled")?.checked),
             AUTO_MANAGE_INTERVAL: Number($("#cfgAutoInterval")?.value || 120),
             AUTO_CHILD_BATCH_LIMIT: Number($("#cfgAutoBatchLimit")?.value || 10),
+            AUTO_HEAL_INTERVAL: Number($("#cfgAutoHealInterval")?.value || 1800),
+            WEBHOOK_URL: ($("#cfgWebhookUrl")?.value || "").trim(),
             AUTO_MOTHER_SYNC: $("#cfgAutoMotherSync") ? Boolean($("#cfgAutoMotherSync").checked) : true,
             AUTO_PROMOTE_OWNERS: $("#cfgAutoPromote") ? Boolean($("#cfgAutoPromote").checked) : true,
             AUTO_PROCESS_CHILDREN: $("#cfgAutoChildren") ? Boolean($("#cfgAutoChildren").checked) : true,
             AUTO_PUSH_SUB2: Boolean($("#cfgAutoSub2")?.checked),
+            AUTO_DELETE_DEAD_SUB2: $("#cfgAutoDeleteDeadSub2") ? Boolean($("#cfgAutoDeleteDeadSub2").checked) : true,
+            AUTO_CONVERGE_ON_IMPORT: $("#cfgAutoConvergeImport") ? Boolean($("#cfgAutoConvergeImport").checked) : true,
             AUTO_MATRIX_MODE: Boolean($("#cfgAutoMatrixMode")?.checked),
             AUTO_CROSS_JOIN: $("#cfgAutoCrossJoin") ? Boolean($("#cfgAutoCrossJoin").checked) : true,
             AUTO_REBIND_2FA: Boolean($("#cfgAutoRebind2fa")?.checked),
@@ -2471,6 +2479,28 @@
           },
         });
         showToast("配置已保存到 .env 与 config");
+        await fetchState();
+      } catch (e) {
+        showToast(e.message, "err");
+      }
+    });
+
+    $("#btnTestWebhook")?.addEventListener("click", async () => {
+      try {
+        const res = await api("/api/webhook/test", {
+          method: "POST",
+          body: { webhook_url: ($("#cfgWebhookUrl")?.value || "").trim() },
+        });
+        showToast(res.ok ? "✅ Webhook 测试通知已发送" : (res.error || "发送失败"), res.ok ? "ok" : "err");
+      } catch (e) {
+        showToast(e.message, "err");
+      }
+    });
+
+    $("#btnCleanDeadSub2")?.addEventListener("click", async () => {
+      try {
+        const res = await api("/api/sub2/cleanup-dead", { method: "POST", body: {} });
+        showToast(`🧹 已清理 ${res.cleaned || 0} / ${res.total || 0} 条 Sub2API 废号记录`);
         await fetchState();
       } catch (e) {
         showToast(e.message, "err");

@@ -185,6 +185,108 @@ class SeatReconciler:
         self.matrix.log(f"🚀 Sub2API 推送完成：成功 {pushed} / 总计 {len(targets)}" + (f" · 失败 {len(errors)}" if errors else ""))
         return {"pushed": pushed, "total": len(targets), "errors": errors[:20]}
 
+    def cleanup_dead_sub2_accounts(self, *, workspace_id: str = "") -> dict[str, Any]:
+        """Automatically delete (or disable) Sub2API records belonging to kicked/dead/abnormal accounts."""
+        from .sub2_bridge import Sub2ApiClient, Sub2ApiConfig, parse_group_ids
+
+        base_url = self.settings.get("SUB2API_API_BASE", "").strip()
+        api_key = self.settings.get("SUB2API_API_KEY", "").strip()
+        if not base_url or not api_key:
+            return {"cleaned": 0, "total": 0, "errors": []}
+        cfg = Sub2ApiConfig(
+            api_base=base_url,
+            api_key=api_key,
+            auth_header=self.settings.get("SUB2API_AUTH_HEADER", "x-api-key"),
+            auth_prefix=self.settings.get("SUB2API_AUTH_PREFIX", ""),
+            concurrency=self.settings.get_int("SUB2_CONCURRENCY", 3, minimum=1, maximum=20),
+            group_ids=tuple(parse_group_ids(self.settings.get("SUB2_GROUP_IDS", ""))),
+            timeout=float(self.settings.get_int("SUB2API_TIMEOUT", 20, minimum=5, maximum=120)),
+        )
+        rows = self.db.list_seat_credentials(workspace_id=workspace_id, limit=5000, include_secrets=False)
+        health_map = {
+            str(a.get("email") or "").strip().casefold(): str(a.get("account_health") or "healthy").strip().lower()
+            for a in self.db.list_accounts(filter_mode="all", limit=5000, include_secrets=False, include_logs=False)
+        }
+        dead_rows = [
+            r
+            for r in rows
+            if str(r.get("sub2_account_id") or "").strip()
+            and (
+                str(r.get("seat_status") or "").strip().lower() in {"kicked", "abnormal"}
+                or health_map.get(str(r.get("email") or "").strip().casefold(), "healthy") != "healthy"
+            )
+        ]
+        if not dead_rows:
+            return {"cleaned": 0, "total": 0, "errors": []}
+
+        client = Sub2ApiClient(cfg)
+        cleaned = 0
+        errors: list[str] = []
+        lock = threading.Lock()
+        workers = max(1, min(5, int(cfg.concurrency or 3), len(dead_rows)))
+        self.matrix.log(f"🧹 开始自动清理 {len(dead_rows)} 条失效/废号 Sub2API 记录...")
+
+        def _clean_one(r: dict[str, Any]) -> None:
+            nonlocal cleaned
+            s2_id = str(r.get("sub2_account_id") or "").strip()
+            if not s2_id:
+                return
+            try:
+                res = client.delete_account(s2_id)
+                action_lbl = "已禁用" if res.get("disabled") else "已删除"
+                self.db.upsert_seat_credential(
+                    r["email"],
+                    r["workspace_id"],
+                    sub2_account_id="",
+                    sub2_status="deleted" if not res.get("disabled") else "disabled",
+                    sub2_error="",
+                )
+                with lock:
+                    cleaned += 1
+                self.matrix.log(f"🧹 Sub2API {action_lbl}废号 #{s2_id}：{r['email']} ({r['workspace_id'][:8]})")
+            except Exception as exc:
+                with lock:
+                    errors.append(f"#{s2_id} {r['email']}: {exc}")
+                self.matrix.log(f"⚠️ Sub2API 清理废号 #{s2_id} 失败：{str(exc)[:140]}", level="WARNING")
+
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(_clean_one, dead_rows))
+        return {"cleaned": cleaned, "total": len(dead_rows), "errors": errors[:20]}
+
+    def refresh_expiring_tokens(self, *, workspace_id: str = "", hours_before_expiry: int = 24, concurrency: int = 3) -> dict[str, Any]:
+        """Proactively refresh active paid OAuth tokens expiring within hours_before_expiry."""
+        from datetime import datetime, timezone
+
+        rows = self.db.list_seat_credentials(workspace_id=workspace_id, status="with_oauth", limit=2000, include_secrets=False)
+        now = datetime.now(timezone.utc)
+        expiring_ids: list[str] = []
+        for r in rows:
+            if r.get("seat_status") != "active":
+                continue
+            if str(r.get("plan_type") or "").strip().lower() == "free":
+                continue
+            exp_raw = str(r.get("expires_at") or "").strip()
+            if not exp_raw:
+                continue
+            try:
+                dt = datetime.fromisoformat(exp_raw.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                if (dt - now).total_seconds() <= float(hours_before_expiry) * 3600.0:
+                    expiring_ids.append(str(r["id"]))
+            except Exception:
+                continue
+        if not expiring_ids:
+            return {"refreshed": 0, "attempted": 0}
+        self.matrix.log(f"🔄 检测到 {len(expiring_ids)} 个临近过期 OAuth 凭证，自动提前续期...")
+        res = self.matrix.harvest_matrix_credentials(
+            workspace_id=workspace_id,
+            cred_ids=expiring_ids,
+            refresh_all=True,
+            concurrency=concurrency,
+        )
+        return {"refreshed": int(res.get("harvested") or 0), "attempted": len(expiring_ids)}
+
     def run_full(
         self,
         *,
@@ -302,6 +404,10 @@ class SeatReconciler:
                 )
 
             pushed_sub2 = 0
+            cleaned_sub2 = 0
+            if self.settings.get_bool("AUTO_DELETE_DEAD_SUB2", True) and not self.matrix._stop_event.is_set():
+                c_res = self.cleanup_dead_sub2_accounts(workspace_id=workspace_id)
+                cleaned_sub2 = int(c_res.get("cleaned") or 0)
             if auto_sub2 and not self.matrix._stop_event.is_set():
                 self._set_state(phase="sub2", phase_index=5, message="⑤+ 正在自动推送付费空间凭证到 Sub2API...")
                 s2_res = self.push_unpushed_to_sub2(workspace_id=workspace_id)
@@ -313,6 +419,7 @@ class SeatReconciler:
             summary = (
                 f"探活 {p1.get('logged_in', 0)} · 空间 {p1.get('workspaces_found', 0)} · "
                 f"换血退位 {handed}/{exited} · 拉满 {joined} · 取凭证 {p4.get('harvested', 0)} · 测额 {p5.get('checked', 0)}"
+                + (f" · 清Sub2废号 {cleaned_sub2}" if cleaned_sub2 else "")
                 + (f" · 推Sub2 {pushed_sub2}" if auto_sub2 else "")
             )
             self._set_state(

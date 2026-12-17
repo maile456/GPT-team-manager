@@ -388,7 +388,19 @@
             <span>每轮子号自动入队上限</span>
             <input id="cfgAutoBatchLimit" type="number" min="1" max="100" value="10">
           </label>
-          <div style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted)">
+          <label>
+            <span>定期清废巡检间隔 (秒)</span>
+            <input id="cfgAutoHealInterval" type="number" min="120" max="86400" value="1800">
+          </label>
+          <label style="grid-column:1 / -1">
+            <span>Webhook 战报/告警通知地址（飞书 / 钉钉 / 企业微信 / Telegram / 通用 JSON）</span>
+            <div style="display:flex;gap:8px;align-items:center">
+              <input id="cfgWebhookUrl" type="text" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." style="flex:1">
+              <button id="btnTestWebhook" type="button" class="btn sm">🔔 测试通知</button>
+              <button id="btnCleanDeadSub2" type="button" class="btn sm">🧹 清Sub2废号</button>
+            </div>
+          </label>
+          <div style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted);grid-column:1 / -1">
             <span>自动化规则开关</span>
             <div style="display:flex;flex-wrap:wrap;gap:12px;padding-top:6px">
               <label class="inline-check"><input id="cfgAutoEnabled" type="checkbox"> <span>启用定时巡检</span></label>
@@ -396,6 +408,8 @@
               <label class="inline-check"><input id="cfgAutoPromote" type="checkbox" checked> <span>非Owner自动升权</span></label>
               <label class="inline-check"><input id="cfgAutoChildren" type="checkbox" checked> <span>自动推进待处理子号</span></label>
               <label class="inline-check"><input id="cfgAutoSub2" type="checkbox" checked> <span>自动推送 Sub2API</span></label>
+              <label class="inline-check"><input id="cfgAutoDeleteDeadSub2" type="checkbox" checked> <span>踢废号时自动清理 Sub2API 死号</span></label>
+              <label class="inline-check"><input id="cfgAutoConvergeImport" type="checkbox" checked> <span>导入新号后自动触发收敛</span></label>
               <label class="inline-check"><input id="cfgAutoMatrixMode" type="checkbox"> <span>自动矩阵模式（互加填满/取凭证/踢异常）</span></label>
               <label class="inline-check"><input id="cfgAutoCrossJoin" type="checkbox" checked> <span>允许同号跨多空间最大化</span></label>
               <label class="inline-check"><input id="cfgAutoRebind2fa" type="checkbox"> <span>流程默认先换绑2FA（建议关闭，避免触发邮箱风控）</span></label>
@@ -836,6 +850,6 @@
 
   <div id="toast" class="toast" hidden></div>
   <script src="/static/api.js?v=20261213_14"></script>
-  <script src="/static/app.js?v=20261217_1"></script>
+  <script src="/static/app.js?v=20261217_2"></script>
 </body>
 </html>

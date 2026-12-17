@@ -719,7 +719,8 @@ def create_app(
         if not text.strip():
             return jsonify({"ok": False, "error": "导入内容不能为空"}), 400
         res = store.import_lines(text, target_mother=target_mother, overwrite_secrets=overwrite)
-        return jsonify({"ok": True, **res, "stats": store.stats()})
+        auto_triggered = auto_mgr.notify_accounts_imported(int(res.get("added") or 0))
+        return jsonify({"ok": True, **res, "auto_triggered": auto_triggered, "stats": store.stats()})
 
     @app.route("/api/accounts/<account_id>/note", methods=["POST"])
     def api_update_note(account_id: str):
@@ -1200,10 +1201,14 @@ def create_app(
                     "AUTO_PROCESS_CHILDREN": settings.get_bool("AUTO_PROCESS_CHILDREN", True),
                     "AUTO_CHILD_BATCH_LIMIT": settings.get_int("AUTO_CHILD_BATCH_LIMIT", 10, minimum=1, maximum=100),
                     "AUTO_PUSH_SUB2": settings.get_bool("AUTO_PUSH_SUB2", True),
+                    "AUTO_DELETE_DEAD_SUB2": settings.get_bool("AUTO_DELETE_DEAD_SUB2", True),
+                    "AUTO_CONVERGE_ON_IMPORT": settings.get_bool("AUTO_CONVERGE_ON_IMPORT", True),
+                    "AUTO_HEAL_INTERVAL": settings.get_int("AUTO_HEAL_INTERVAL", 1800, minimum=120, maximum=86400),
                     "AUTO_MATRIX_MODE": settings.get_bool("AUTO_MATRIX_MODE", False),
                     "AUTO_CROSS_JOIN": settings.get_bool("AUTO_CROSS_JOIN", True),
                     "AUTO_KICK_QUOTA": settings.get_bool("AUTO_KICK_QUOTA", False),
                     "AUTO_REBIND_2FA": settings.get_bool("AUTO_REBIND_2FA", False),
+                    "WEBHOOK_URL": settings.get("WEBHOOK_URL", ""),
                 },
                 "proxy_chain": {"config": chain_cfg, "status": chain_st},
                 "proxies": runner.proxy_router.snapshot(pool),
@@ -1232,6 +1237,8 @@ def create_app(
             "API_TOKEN",
             "AUTO_MANAGE_INTERVAL",
             "AUTO_CHILD_BATCH_LIMIT",
+            "AUTO_HEAL_INTERVAL",
+            "WEBHOOK_URL",
         )
         for k in allowed_keys:
             if k in body:
@@ -1242,6 +1249,8 @@ def create_app(
             "AUTO_PROMOTE_OWNERS",
             "AUTO_PROCESS_CHILDREN",
             "AUTO_PUSH_SUB2",
+            "AUTO_DELETE_DEAD_SUB2",
+            "AUTO_CONVERGE_ON_IMPORT",
             "AUTO_MATRIX_MODE",
             "AUTO_CROSS_JOIN",
             "AUTO_KICK_QUOTA",
@@ -1433,9 +1442,13 @@ def create_app(
                         concurrency=conc,
                     )
                     extra_s2 = ""
+                    if settings.get_bool("AUTO_DELETE_DEAD_SUB2", True):
+                        c_res = reconciler.cleanup_dead_sub2_accounts(workspace_id=ws_id)
+                        if int(c_res.get("cleaned") or 0) > 0:
+                            extra_s2 += f" · 清Sub2废号 {c_res['cleaned']}"
                     if auto_sub2:
                         s2 = reconciler.push_unpushed_to_sub2(workspace_id=ws_id)
-                        extra_s2 = f" · 推Sub2 {s2.get('pushed', 0)}"
+                        extra_s2 += f" · 推Sub2 {s2.get('pushed', 0)}"
                     msg = f"巡检 {r['checked']} · 踢废 {r['kicked']} · 补位 {r['backfilled']} · 取凭证 {r['harvested']}{extra_s2}"
                     matrix._set_state(active=False, phase="idle", message=msg, last_summary=msg)
                 elif mode == "handover":
@@ -1458,6 +1471,24 @@ def create_app(
     def api_matrix_logs_clear():
         matrix.clear_logs()
         return jsonify({"ok": True, "matrix": matrix.status()})
+
+    @app.route("/api/sub2/cleanup-dead", methods=["POST"])
+    def api_sub2_cleanup_dead():
+        body = request.get_json(silent=True) or {}
+        ws = str(body.get("workspace_id") or "").strip()
+        res = reconciler.cleanup_dead_sub2_accounts(workspace_id=ws)
+        return jsonify({"ok": True, **res})
+
+    @app.route("/api/webhook/test", methods=["POST"])
+    def api_webhook_test():
+        body = request.get_json(silent=True) or {}
+        url = str(body.get("webhook_url") or settings.get("WEBHOOK_URL", "")).strip()
+        if not url:
+            return jsonify({"ok": False, "error": "请先填写 WEBHOOK_URL"}), 400
+        from .notifier import send_webhook
+
+        res = send_webhook(url, "Webhook 连通性测试", "GPT Team Manager 自动化通知通道配置成功。", level="success")
+        return jsonify(res), (200 if res.get("ok") else 400)
 
     @app.route("/api/matrix/export", methods=["POST"])
     def api_matrix_export():

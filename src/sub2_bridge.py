@@ -238,6 +238,32 @@ class Sub2ApiClient:
             return {}
         return self._request_json("PUT", f"/api/v1/admin/accounts/{aid}", {"group_ids": gids})
 
+    def disable_account(self, sub2_account_id: str | int) -> dict[str, Any]:
+        aid = str(sub2_account_id or "").strip()
+        if not aid:
+            return {}
+        return self._request_json(
+            "PUT",
+            f"/api/v1/admin/accounts/{aid}",
+            {"status": "disabled", "schedulable": False},
+        )
+
+    def delete_account(self, sub2_account_id: str | int) -> dict[str, Any]:
+        aid = str(sub2_account_id or "").strip()
+        if not aid:
+            return {"ok": True, "deleted": False}
+        try:
+            res = self._request_json("DELETE", f"/api/v1/admin/accounts/{aid}")
+            return {"ok": True, "deleted": True, "data": res}
+        except ProtocolError as exc:
+            if exc.status == 404:
+                return {"ok": True, "deleted": True, "already_missing": True}
+            # Fallback to disable if DELETE is disallowed on this Sub2API build
+            if exc.status in {403, 405}:
+                self.disable_account(aid)
+                return {"ok": True, "deleted": False, "disabled": True}
+            raise
+
     def apply_oauth_credentials(self, sub2_account_id: str | int, oauth_res: CodexOAuthResult) -> dict[str, Any]:
         aid = str(sub2_account_id or "").strip()
         if not aid:
