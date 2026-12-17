@@ -77,7 +77,7 @@ class AutoManager:
                 "auto_promote_owners": self.settings.get_bool("AUTO_PROMOTE_OWNERS", True),
                 "auto_process_children": self.settings.get_bool("AUTO_PROCESS_CHILDREN", True),
                 "auto_child_batch_limit": self.settings.get_int("AUTO_CHILD_BATCH_LIMIT", 10, minimum=1, maximum=100),
-                "auto_push_sub2": self.settings.get_bool("AUTO_PUSH_SUB2", False),
+                "auto_push_sub2": self.settings.get_bool("AUTO_PUSH_SUB2", True),
                 "auto_rebind_2fa": self.settings.get_bool("AUTO_REBIND_2FA", False),
                 "last_run_at": str(self._state.get("last_run_at") or ""),
                 "last_summary": str(self._state.get("last_summary") or ""),
@@ -144,7 +144,7 @@ class AutoManager:
             auto_promote = self.settings.get_bool("AUTO_PROMOTE_OWNERS", True)
             auto_children = self.settings.get_bool("AUTO_PROCESS_CHILDREN", True)
             batch_limit = self.settings.get_int("AUTO_CHILD_BATCH_LIMIT", 10, minimum=1, maximum=100)
-            auto_sub2 = self.settings.get_bool("AUTO_PUSH_SUB2", False)
+            auto_sub2 = self.settings.get_bool("AUTO_PUSH_SUB2", True)
 
             mothers = list_configured_mothers(self.settings)
             snaps_before = {s["profile"]: s for s in self.db.list_mother_snapshots()}
@@ -226,6 +226,7 @@ class AutoManager:
                     res_m = self._reconciler.run_full(
                         allow_cross_join=cross,
                         kick_on_quota_exhausted=kick_q,
+                        auto_sub2=auto_sub2,
                         concurrency=conc,
                     )
                     if res_m.get("summary"):

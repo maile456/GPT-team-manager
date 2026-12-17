@@ -1165,7 +1165,8 @@
     if ($("#cfgAutoMotherSync")) $("#cfgAutoMotherSync").checked = s.AUTO_MOTHER_SYNC !== false;
     if ($("#cfgAutoPromote")) $("#cfgAutoPromote").checked = s.AUTO_PROMOTE_OWNERS !== false;
     if ($("#cfgAutoChildren")) $("#cfgAutoChildren").checked = s.AUTO_PROCESS_CHILDREN !== false;
-    if ($("#cfgAutoSub2")) $("#cfgAutoSub2").checked = Boolean(s.AUTO_PUSH_SUB2);
+    if ($("#cfgAutoSub2")) $("#cfgAutoSub2").checked = s.AUTO_PUSH_SUB2 !== false;
+    if ($("#chkAutoSub2")) $("#chkAutoSub2").checked = s.AUTO_PUSH_SUB2 !== false;
     if ($("#cfgAutoMatrixMode")) $("#cfgAutoMatrixMode").checked = Boolean(s.AUTO_MATRIX_MODE);
     if ($("#cfgAutoCrossJoin")) $("#cfgAutoCrossJoin").checked = s.AUTO_CROSS_JOIN !== false;
     if ($("#cfgAutoRebind2fa")) $("#cfgAutoRebind2fa").checked = Boolean(s.AUTO_REBIND_2FA);

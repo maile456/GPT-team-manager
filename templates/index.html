@@ -121,8 +121,8 @@
             <label class="inline-check" title="开启后同一产能号可同时加入多个不同空间，最大化 Codex 凭证总数">
               <input type="checkbox" id="chkAllowCrossJoin" checked> <span>跨空间最大化</span>
             </label>
-            <label class="inline-check" title="勾选后自动收敛/取凭证完成时自动推送到 Sub2API">
-              <input type="checkbox" id="chkAutoSub2"> <span>自动推 Sub2</span>
+            <label class="inline-check" title="勾选后自动收敛/取凭证/巡检完成时，自动将有效付费凭证推送到 Sub2API">
+              <input type="checkbox" id="chkAutoSub2" checked> <span>自动推 Sub2</span>
             </label>
             <select id="targetMotherSelect" hidden><option value="auto">auto</option></select>
           </div>
@@ -395,7 +395,7 @@
               <label class="inline-check"><input id="cfgAutoMotherSync" type="checkbox" checked> <span>母号同步与续期</span></label>
               <label class="inline-check"><input id="cfgAutoPromote" type="checkbox" checked> <span>非Owner自动升权</span></label>
               <label class="inline-check"><input id="cfgAutoChildren" type="checkbox" checked> <span>自动推进待处理子号</span></label>
-              <label class="inline-check"><input id="cfgAutoSub2" type="checkbox"> <span>自动推送 Sub2API</span></label>
+              <label class="inline-check"><input id="cfgAutoSub2" type="checkbox" checked> <span>自动推送 Sub2API</span></label>
               <label class="inline-check"><input id="cfgAutoMatrixMode" type="checkbox"> <span>自动矩阵模式（互加填满/取凭证/踢异常）</span></label>
               <label class="inline-check"><input id="cfgAutoCrossJoin" type="checkbox" checked> <span>允许同号跨多空间最大化</span></label>
               <label class="inline-check"><input id="cfgAutoRebind2fa" type="checkbox"> <span>流程默认先换绑2FA（建议关闭，避免触发邮箱风控）</span></label>
@@ -836,6 +836,6 @@
 
   <div id="toast" class="toast" hidden></div>
   <script src="/static/api.js?v=20261213_14"></script>
-  <script src="/static/app.js?v=20261213_28"></script>
+  <script src="/static/app.js?v=20261217_1"></script>
 </body>
 </html>

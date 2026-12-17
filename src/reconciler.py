@@ -117,6 +117,10 @@ class SeatReconciler:
             if cred_ids
             else self.db.list_seat_credentials(workspace_id=workspace_id, status="with_oauth", limit=2000, include_secrets=True)
         )
+        health_map = {
+            str(a.get("email") or "").strip().casefold(): str(a.get("account_health") or "healthy").strip().lower()
+            for a in self.db.list_accounts(filter_mode="all", limit=5000, include_secrets=False, include_logs=False)
+        }
         targets = [
             r
             for r in rows
@@ -124,6 +128,7 @@ class SeatReconciler:
             and str(r.get("plan_type") or "").strip().lower() != "free"
             and r.get("access_token")
             and r.get("refresh_token")
+            and health_map.get(str(r.get("email") or "").strip().casefold(), "healthy") == "healthy"
         ]
         if not targets:
             self.matrix.log("推 Sub2API：没有找到可推送的付费空间 OAuth 凭证")

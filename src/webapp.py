@@ -889,7 +889,7 @@ def create_app(
         allow_cross = bool(body.get("allow_cross_join", settings.get_bool("AUTO_CROSS_JOIN", True)))
         kick_quota = bool(body.get("kick_on_quota_exhausted", settings.get_bool("AUTO_KICK_QUOTA", False)))
         rebind_2fa = bool(body["rebind_2fa"]) if "rebind_2fa" in body else settings.get_bool("AUTO_REBIND_2FA", False)
-        auto_sub2 = bool(body.get("auto_sub2", False))
+        auto_sub2 = bool(body["auto_sub2"]) if "auto_sub2" in body else settings.get_bool("AUTO_PUSH_SUB2", True)
         ws_id = str(body.get("workspace_id") or "").strip()
         ids = [str(x).strip() for x in (body.get("ids") or []) if str(x).strip()]
         try:
@@ -928,7 +928,7 @@ def create_app(
         mode = str(body.get("mode") or "pipeline").strip().lower()
         flt = str(body.get("filter") or "all").strip().lower()
         target_mother = str(body.get("target_mother") or "auto").strip()
-        auto_sub2 = bool(body.get("auto_sub2", False))
+        auto_sub2 = bool(body["auto_sub2"]) if "auto_sub2" in body else settings.get_bool("AUTO_PUSH_SUB2", True)
         rebind_2fa = bool(body["rebind_2fa"]) if "rebind_2fa" in body else settings.get_bool("AUTO_REBIND_2FA", False)
         conc = body.get("concurrency")
         retry_limit = body.get("retry_limit")
@@ -977,7 +977,7 @@ def create_app(
         body = request.get_json(silent=True) or {}
         mode = str(body.get("mode") or "pipeline").strip().lower()
         target_mother = str(body.get("target_mother") or "").strip()
-        auto_sub2 = bool(body.get("auto_sub2", False))
+        auto_sub2 = bool(body["auto_sub2"]) if "auto_sub2" in body else settings.get_bool("AUTO_PUSH_SUB2", True)
         rebind_2fa = bool(body["rebind_2fa"]) if "rebind_2fa" in body else settings.get_bool("AUTO_REBIND_2FA", False)
         acc = store.get_account(account_id)
         if not acc:
@@ -1199,7 +1199,7 @@ def create_app(
                     "AUTO_PROMOTE_OWNERS": settings.get_bool("AUTO_PROMOTE_OWNERS", True),
                     "AUTO_PROCESS_CHILDREN": settings.get_bool("AUTO_PROCESS_CHILDREN", True),
                     "AUTO_CHILD_BATCH_LIMIT": settings.get_int("AUTO_CHILD_BATCH_LIMIT", 10, minimum=1, maximum=100),
-                    "AUTO_PUSH_SUB2": settings.get_bool("AUTO_PUSH_SUB2", False),
+                    "AUTO_PUSH_SUB2": settings.get_bool("AUTO_PUSH_SUB2", True),
                     "AUTO_MATRIX_MODE": settings.get_bool("AUTO_MATRIX_MODE", False),
                     "AUTO_CROSS_JOIN": settings.get_bool("AUTO_CROSS_JOIN", True),
                     "AUTO_KICK_QUOTA": settings.get_bool("AUTO_KICK_QUOTA", False),
@@ -1364,7 +1364,7 @@ def create_app(
         allow_cross = bool(body.get("allow_cross_join", settings.get_bool("AUTO_CROSS_JOIN", True)))
         kick_quota = bool(body.get("kick_on_quota_exhausted", settings.get_bool("AUTO_KICK_QUOTA", False)))
         rebind_2fa = bool(body["rebind_2fa"]) if "rebind_2fa" in body else settings.get_bool("AUTO_REBIND_2FA", False)
-        auto_sub2 = bool(body.get("auto_sub2", False))
+        auto_sub2 = bool(body["auto_sub2"]) if "auto_sub2" in body else settings.get_bool("AUTO_PUSH_SUB2", True)
         ws_id = str(body.get("workspace_id") or "").strip()
         ids = [str(x).strip() for x in (body.get("ids") or []) if str(x).strip()]
         try:
