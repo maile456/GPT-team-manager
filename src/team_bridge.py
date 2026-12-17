@@ -1221,9 +1221,16 @@ def ensure_child_joined_as_owner(
         if str(member.get("role") or "") != "account-owner":
             _stage("升级为 Owner")
             emit(f"将成员 {email} (user_id={uid}) 升级为 account-owner...")
-            api.set_role(uid, "account-owner")
-            verify = api.find_member(email)
-            role_now = str((verify or {}).get("role") or "")
+            role_now = ""
+            for attempt in range(4):
+                if attempt == 0 or attempt == 2:
+                    api.set_role(uid, "account-owner")
+                if attempt > 0:
+                    time.sleep(min(2.5, 0.7 * attempt))
+                verify = api.find_member(email)
+                role_now = str((verify or {}).get("role") or "")
+                if role_now == "account-owner":
+                    break
             if role_now != "account-owner":
                 raise ProtocolError(
                     f"升权回读校验失败，当前 role={role_now or 'unknown'}",
