@@ -388,3 +388,91 @@ def backup_database_and_config(
         "config_backup": str(cfg_dst) if cfg_dst.is_file() else "",
         "pruned": pruned,
     }
+
+
+def is_within_offpeak_window(window_str: str, now_dt: datetime | None = None) -> bool:
+    """Return True if now_dt falls within HH:MM-HH:MM window (empty string = always allowed)."""
+    raw = str(window_str or "").strip()
+    if not raw or "-" not in raw:
+        return True
+    try:
+        start_s, end_s = [p.strip() for p in raw.split("-", 1)]
+        sh, sm = [int(x) for x in start_s.split(":", 1)]
+        eh, em = [int(x) for x in end_s.split(":", 1)]
+        if not (0 <= sh <= 23 and 0 <= sm <= 59 and 0 <= eh <= 23 and 0 <= em <= 59):
+            return True
+        dt = now_dt or datetime.now()
+        cur_m = dt.hour * 60 + dt.minute
+        start_m = sh * 60 + sm
+        end_m = eh * 60 + em
+        if start_m == end_m:
+            return True
+        if start_m < end_m:
+            return start_m <= cur_m < end_m
+        # Overnight window (e.g. 23:00-06:00)
+        return cur_m >= start_m or cur_m < end_m
+    except Exception:
+        return True
+
+
+def retry_cooled_donor_accounts(
+    settings: Settings,
+    db: AccountDB,
+    matrix_engine: Any,
+    *,
+    cooldown_hours: float = 24.0,
+    max_probe: int = 2,
+    log_fn: Callable[[str, str], None] | None = None,
+) -> dict[str, Any]:
+    """Low-frequency probe of email_otp_required donor accounts after cooldown_hours; restores healthy ones."""
+    log = log_fn or (lambda _m, _l="INFO": None)
+    now = time.time()
+    min_age_sec = max(0.0, float(cooldown_hours)) * 3600.0
+    accs = db.list_accounts(filter_mode="all", limit=2000, include_secrets=True, include_logs=False)
+
+    candidates: list[dict[str, Any]] = []
+    for a in accs:
+        if str(a.get("account_health") or "").strip().lower() != "abnormal":
+            continue
+        if str(a.get("error_code") or "").strip().lower() != "email_otp_required":
+            continue
+        if not a.get("password") or not a.get("totp_secret"):
+            continue
+        upd_ts = _parse_iso_ts(a.get("updated_at"))
+        if upd_ts is not None and (now - upd_ts) < min_age_sec:
+            continue
+        candidates.append(a)
+        if len(candidates) >= max(1, int(max_probe)):
+            break
+
+    if not candidates:
+        return {"probed": 0, "recovered": 0}
+
+    recovered = 0
+    for acc in candidates:
+        em = str(acc.get("email") or "").strip().casefold()
+        try:
+            proxy = matrix_engine._pick_proxy() if hasattr(matrix_engine, "_pick_proxy") else ""
+            res = matrix_engine._login_discover_fn(
+                email=em,
+                password=acc["password"],
+                totp_secret=acc["totp_secret"],
+                proxy=proxy,
+            )
+            web_tok = str((res or {}).get("access_token") or "").strip()
+            db.update_fields(
+                acc["id"],
+                account_health="healthy",
+                status="success",
+                error_code="",
+                login_ok=1,
+                web_access_token=web_tok or acc.get("web_access_token") or "",
+                message="中转号冷静期复查通过，已自动恢复为健康产能号",
+            )
+            recovered += 1
+            log(f"🌱 中转号冷静期复查恢复：{em} 已解除邮箱风控，转回健康产能号", "INFO")
+        except Exception as exc:
+            # Touch updated_at so it waits another cooldown_hours before next probe
+            db.update_fields(acc["id"], message=f"中转号冷静期复查仍受限: {str(exc)[:120]}")
+
+    return {"probed": len(candidates), "recovered": recovered}

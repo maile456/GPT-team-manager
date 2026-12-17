@@ -13,7 +13,9 @@ from .integrations import (
     backup_database_and_config,
     check_workspace_expiry_and_downgrade,
     cleanup_stale_pending_invites,
+    is_within_offpeak_window,
     restock_from_fetcher5020,
+    retry_cooled_donor_accounts,
     sync_materials_to_porter5030,
 )
 from .notifier import WebhookNotifier
@@ -100,6 +102,11 @@ class AutoManager:
                 "auto_sync_5030": self.settings.get_bool("AUTO_SYNC_5030", True),
                 "auto_restock_5020": self.settings.get_bool("AUTO_RESTOCK_5020", False),
                 "auto_daily_backup": self.settings.get_bool("AUTO_DAILY_BACKUP", True),
+                "auto_max_kick_per_cycle": self.settings.get_int("AUTO_MAX_KICK_PER_CYCLE", 5, minimum=0, maximum=100),
+                "max_workspaces_per_account": self.settings.get_int("MAX_WORKSPACES_PER_ACCOUNT", 0, minimum=0, maximum=50),
+                "auto_retry_donor": self.settings.get_bool("AUTO_RETRY_DONOR", False),
+                "auto_donor_retry_hours": self.settings.get_int("AUTO_DONOR_RETRY_HOURS", 24, minimum=1, maximum=720),
+                "auto_offpeak_window": self.settings.get("AUTO_OFFPEAK_WINDOW", ""),
                 "auto_converge_on_import": self.settings.get_bool("AUTO_CONVERGE_ON_IMPORT", True),
                 "auto_heal_interval": self.settings.get_int("AUTO_HEAL_INTERVAL", 1800, minimum=120, maximum=86400),
                 "auto_rebind_2fa": self.settings.get_bool("AUTO_REBIND_2FA", False),
@@ -352,9 +359,30 @@ class AutoManager:
                         except Exception as exc:
                             errors.append(f"Sub2反向自愈: {exc}")
 
-                    # Optional 7d-exhausted smart seat rotation (when spare healthy accounts exist)
+                    # Optional low-frequency cooldown probe of email_otp_required donor accounts
                     if (
-                        self.settings.get_bool("AUTO_ROTATE_EXHAUSTED_7D", False)
+                        self.settings.get_bool("AUTO_RETRY_DONOR", False)
+                        and self._matrix_engine is not None
+                        and not self._stop_event.is_set()
+                    ):
+                        try:
+                            donor_hrs = self.settings.get_int("AUTO_DONOR_RETRY_HOURS", 24, minimum=1, maximum=720)
+                            retry_cooled_donor_accounts(
+                                self.settings,
+                                self.db,
+                                self._matrix_engine,
+                                cooldown_hours=donor_hrs,
+                                log_fn=lambda m, _l="INFO": self._log(m),
+                            )
+                        except Exception as exc:
+                            errors.append(f"中转号复查: {exc}")
+
+                    offpeak_ok = is_within_offpeak_window(self.settings.get("AUTO_OFFPEAK_WINDOW", ""))
+
+                    # Optional 7d-exhausted smart seat rotation (when spare healthy accounts exist & within off-peak window)
+                    if (
+                        offpeak_ok
+                        and self.settings.get_bool("AUTO_ROTATE_EXHAUSTED_7D", False)
                         and hasattr(self._reconciler, "rotate_exhausted_seats")
                         and not self._stop_event.is_set()
                     ):
@@ -365,10 +393,11 @@ class AutoManager:
                         except Exception as exc:
                             errors.append(f"7d自动轮换: {exc}")
 
-                    # Periodic deep heal & dead-seat purge + backfill + Sub2 cleanup
+                    # Periodic deep heal & dead-seat purge + backfill + Sub2 cleanup (respects off-peak window if configured)
                     heal_interval = self.settings.get_int("AUTO_HEAL_INTERVAL", 1800, minimum=120, maximum=86400)
                     if (
-                        self._matrix_engine is not None
+                        offpeak_ok
+                        and self._matrix_engine is not None
                         and not self._stop_event.is_set()
                         and (self._last_heal_mono <= 0 or (now_mono - self._last_heal_mono) >= float(heal_interval))
                     ):

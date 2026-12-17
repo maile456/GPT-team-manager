@@ -1166,6 +1166,10 @@
     if ($("#cfgPorter5030Base")) $("#cfgPorter5030Base").value = s.PORTER_5030_BASE || "";
     if ($("#cfgFetcher5020Base")) $("#cfgFetcher5020Base").value = s.FETCHER_5020_BASE || "";
     if ($("#cfgRestockWatermark")) $("#cfgRestockWatermark").value = s.AUTO_RESTOCK_WATERMARK || 6;
+    if ($("#cfgAutoMaxKick")) $("#cfgAutoMaxKick").value = s.AUTO_MAX_KICK_PER_CYCLE ?? 5;
+    if ($("#cfgMaxWsPerAcc")) $("#cfgMaxWsPerAcc").value = s.MAX_WORKSPACES_PER_ACCOUNT ?? 0;
+    if ($("#cfgOffpeakWindow")) $("#cfgOffpeakWindow").value = s.AUTO_OFFPEAK_WINDOW || "";
+    if ($("#cfgDonorRetryHours")) $("#cfgDonorRetryHours").value = s.AUTO_DONOR_RETRY_HOURS || 24;
     if ($("#cfgAutoEnabled")) $("#cfgAutoEnabled").checked = Boolean(s.AUTO_MANAGE_ENABLED);
     if ($("#cfgAutoMotherSync")) $("#cfgAutoMotherSync").checked = s.AUTO_MOTHER_SYNC !== false;
     if ($("#cfgAutoPromote")) $("#cfgAutoPromote").checked = s.AUTO_PROMOTE_OWNERS !== false;
@@ -1178,6 +1182,7 @@
     if ($("#cfgAutoSync5030")) $("#cfgAutoSync5030").checked = s.AUTO_SYNC_5030 !== false;
     if ($("#cfgAutoRestock5020")) $("#cfgAutoRestock5020").checked = Boolean(s.AUTO_RESTOCK_5020);
     if ($("#cfgAutoDailyBackup")) $("#cfgAutoDailyBackup").checked = s.AUTO_DAILY_BACKUP !== false;
+    if ($("#cfgAutoRetryDonor")) $("#cfgAutoRetryDonor").checked = Boolean(s.AUTO_RETRY_DONOR);
     if ($("#cfgAutoRotate7d")) $("#cfgAutoRotate7d").checked = Boolean(s.AUTO_ROTATE_EXHAUSTED_7D);
     if ($("#cfgAutoDailyDigest")) $("#cfgAutoDailyDigest").checked = s.AUTO_DAILY_DIGEST !== false;
     if ($("#cfgAutoConvergeImport")) $("#cfgAutoConvergeImport").checked = s.AUTO_CONVERGE_ON_IMPORT !== false;
@@ -2479,6 +2484,10 @@
             PORTER_5030_BASE: ($("#cfgPorter5030Base")?.value || "").trim(),
             FETCHER_5020_BASE: ($("#cfgFetcher5020Base")?.value || "").trim(),
             AUTO_RESTOCK_WATERMARK: Number($("#cfgRestockWatermark")?.value || 6),
+            AUTO_MAX_KICK_PER_CYCLE: Number($("#cfgAutoMaxKick")?.value ?? 5),
+            MAX_WORKSPACES_PER_ACCOUNT: Number($("#cfgMaxWsPerAcc")?.value ?? 0),
+            AUTO_OFFPEAK_WINDOW: ($("#cfgOffpeakWindow")?.value || "").trim(),
+            AUTO_DONOR_RETRY_HOURS: Number($("#cfgDonorRetryHours")?.value || 24),
             AUTO_MOTHER_SYNC: $("#cfgAutoMotherSync") ? Boolean($("#cfgAutoMotherSync").checked) : true,
             AUTO_PROMOTE_OWNERS: $("#cfgAutoPromote") ? Boolean($("#cfgAutoPromote").checked) : true,
             AUTO_PROCESS_CHILDREN: $("#cfgAutoChildren") ? Boolean($("#cfgAutoChildren").checked) : true,
@@ -2489,6 +2498,7 @@
             AUTO_SYNC_5030: $("#cfgAutoSync5030") ? Boolean($("#cfgAutoSync5030").checked) : true,
             AUTO_RESTOCK_5020: Boolean($("#cfgAutoRestock5020")?.checked),
             AUTO_DAILY_BACKUP: $("#cfgAutoDailyBackup") ? Boolean($("#cfgAutoDailyBackup").checked) : true,
+            AUTO_RETRY_DONOR: Boolean($("#cfgAutoRetryDonor")?.checked),
             AUTO_ROTATE_EXHAUSTED_7D: Boolean($("#cfgAutoRotate7d")?.checked),
             AUTO_DAILY_DIGEST: $("#cfgAutoDailyDigest") ? Boolean($("#cfgAutoDailyDigest").checked) : true,
             AUTO_CONVERGE_ON_IMPORT: $("#cfgAutoConvergeImport") ? Boolean($("#cfgAutoConvergeImport").checked) : true,

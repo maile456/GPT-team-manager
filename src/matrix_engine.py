@@ -733,10 +733,15 @@ class MatrixEngine:
                 if inv.get("email"):
                     already_in_ws.add(str(inv["email"]).casefold())
 
+            max_ws_per_acc = self.settings.get_int("MAX_WORKSPACES_PER_ACCOUNT", 0, minimum=0, maximum=50)
             pool_cands = [
                 cand
                 for em, cand in candidates_map.items()
-                if em not in already_in_ws and (allow_cross_join or membership_count.get(em, 0) == 0)
+                if em not in already_in_ws
+                and (
+                    (allow_cross_join and (max_ws_per_acc <= 0 or membership_count.get(em, 0) < max_ws_per_acc))
+                    or membership_count.get(em, 0) == 0
+                )
             ]
             pool_cands.sort(
                 key=lambda c: (
@@ -1265,13 +1270,30 @@ class MatrixEngine:
             self.db.notify_change()
         return marked
 
-    def _kick_seat_rows(self, rows: list[dict[str, Any]], *, keep_last_owner: bool = True) -> dict[str, Any]:
+    def _kick_seat_rows(
+        self,
+        rows: list[dict[str, Any]],
+        *,
+        keep_last_owner: bool = True,
+        reason: str = "",
+        concurrency: int = 3,
+    ) -> dict[str, Any]:
         kicked = 0
         skipped_protected = 0
+        circuit_broken = False
         errors: list[str] = []
         affected_ws: set[str] = set()
         touched_mothers: set[str] = set()
         kicked_emails: set[str] = set()
+        max_kick = self.settings.get_int("AUTO_MAX_KICK_PER_CYCLE", 5, minimum=0, maximum=100)
+        if max_kick > 0 and len(rows) > max_kick:
+            circuit_broken = True
+            self.log(
+                f"⚠️ 触发单轮最大踢席熔断护栏：待踢 {len(rows)} 席超过上限 {max_kick}，本轮仅执行前 {max_kick} 席"
+                + (f"（{reason}）" if reason else ""),
+                level="WARNING",
+            )
+            rows = list(rows[:max_kick])
         cfg_data = team_config.load_all() or {}
         cfg_accounts = cfg_data.get("accounts") if isinstance(cfg_data.get("accounts"), dict) else {}
         enabled_by_ws: dict[str, set[str]] = {}
@@ -1427,6 +1449,7 @@ class MatrixEngine:
         return {
             "kicked": kicked,
             "skipped_protected": skipped_protected,
+            "circuit_broken": circuit_broken,
             "affected_ws": affected_ws,
             "errors": errors,
         }

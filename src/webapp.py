@@ -1212,6 +1212,11 @@ def create_app(
                     "AUTO_RESTOCK_WATERMARK": settings.get_int("AUTO_RESTOCK_WATERMARK", 6, minimum=1, maximum=100),
                     "FETCHER_5020_BASE": settings.get("FETCHER_5020_BASE", ""),
                     "AUTO_DAILY_BACKUP": settings.get_bool("AUTO_DAILY_BACKUP", True),
+                    "AUTO_MAX_KICK_PER_CYCLE": settings.get_int("AUTO_MAX_KICK_PER_CYCLE", 5, minimum=0, maximum=100),
+                    "MAX_WORKSPACES_PER_ACCOUNT": settings.get_int("MAX_WORKSPACES_PER_ACCOUNT", 0, minimum=0, maximum=50),
+                    "AUTO_RETRY_DONOR": settings.get_bool("AUTO_RETRY_DONOR", False),
+                    "AUTO_DONOR_RETRY_HOURS": settings.get_int("AUTO_DONOR_RETRY_HOURS", 24, minimum=1, maximum=720),
+                    "AUTO_OFFPEAK_WINDOW": settings.get("AUTO_OFFPEAK_WINDOW", ""),
                     "AUTO_CONVERGE_ON_IMPORT": settings.get_bool("AUTO_CONVERGE_ON_IMPORT", True),
                     "AUTO_HEAL_INTERVAL": settings.get_int("AUTO_HEAL_INTERVAL", 1800, minimum=120, maximum=86400),
                     "AUTO_MATRIX_MODE": settings.get_bool("AUTO_MATRIX_MODE", False),
@@ -1252,6 +1257,10 @@ def create_app(
             "PORTER_5030_BASE",
             "FETCHER_5020_BASE",
             "AUTO_RESTOCK_WATERMARK",
+            "AUTO_MAX_KICK_PER_CYCLE",
+            "MAX_WORKSPACES_PER_ACCOUNT",
+            "AUTO_DONOR_RETRY_HOURS",
+            "AUTO_OFFPEAK_WINDOW",
         )
         for k in allowed_keys:
             if k in body:
@@ -1270,6 +1279,7 @@ def create_app(
             "AUTO_SYNC_5030",
             "AUTO_RESTOCK_5020",
             "AUTO_DAILY_BACKUP",
+            "AUTO_RETRY_DONOR",
             "AUTO_CONVERGE_ON_IMPORT",
             "AUTO_MATRIX_MODE",
             "AUTO_CROSS_JOIN",

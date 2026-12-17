@@ -250,6 +250,47 @@ class AutomationV2Tests(unittest.TestCase):
         self.assertEqual(r_exp["decommissioned"], ["ws-old"])
         self.assertFalse(_json.loads(cfg_file.read_text(encoding="utf-8"))["accounts"]["m1"]["enabled"])
 
+    def test_guardrails_offpeak_and_donor_recovery(self) -> None:
+        from datetime import datetime as _dt
+        from src.integrations import is_within_offpeak_window, retry_cooled_donor_accounts
+
+        # 1. Off-peak window (same-day and overnight)
+        self.assertTrue(is_within_offpeak_window("", _dt(2026, 12, 17, 14, 0)))
+        self.assertTrue(is_within_offpeak_window("02:00-07:00", _dt(2026, 12, 17, 3, 30)))
+        self.assertFalse(is_within_offpeak_window("02:00-07:00", _dt(2026, 12, 17, 14, 0)))
+        self.assertTrue(is_within_offpeak_window("23:00-06:00", _dt(2026, 12, 17, 23, 30)))
+        self.assertTrue(is_within_offpeak_window("23:00-06:00", _dt(2026, 12, 18, 5, 0)))
+        self.assertFalse(is_within_offpeak_window("23:00-06:00", _dt(2026, 12, 17, 12, 0)))
+
+        # 2. Kick circuit-breaker caps kicks per cycle
+        self.settings.update_env({"AUTO_MAX_KICK_PER_CYCLE": "2"})
+        kicked_targets: list[str] = []
+
+        def fake_kick(prof, target, settings, router=None, db=None):
+            kicked_targets.append(target)
+            return {"ok": True}
+
+        eng = MatrixEngine(self.settings, self.db, kick_fn=fake_kick)
+        fake_rows = [{"email": f"u{i}@example.com", "workspace_id": "ws-1"} for i in range(4)]
+        with patch("src.matrix_engine.pick_mother_candidates", return_value=["m1"]):
+            res_k = eng._kick_seat_rows(fake_rows, keep_last_owner=False)
+        self.assertTrue(res_k["circuit_broken"])
+        self.assertEqual(res_k["kicked"], 2)
+        self.assertEqual(len(kicked_targets), 2)
+
+        # 3. Donor cooldown recovery
+        self.db.import_lines("donor_ok@example.com----P1----JBSWY3DPEHPK3PXP")
+        da = self.db.get_account_by_email("donor_ok@example.com")
+        self.db.update_fields(da["id"], account_health="abnormal", status="failed", error_code="email_otp_required")
+        eng2 = MatrixEngine(
+            self.settings,
+            self.db,
+            login_discover_fn=lambda **kw: {"access_token": "tok-new", "discovered_workspaces": []},
+        )
+        r_don = retry_cooled_donor_accounts(self.settings, self.db, eng2, cooldown_hours=0.0)
+        self.assertEqual(r_don["recovered"], 1)
+        self.assertEqual(self.db.get_account_by_email("donor_ok@example.com")["account_health"], "healthy")
+
 
 if __name__ == "__main__":
     unittest.main()

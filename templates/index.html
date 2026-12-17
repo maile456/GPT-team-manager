@@ -404,6 +404,22 @@
             <span>低水位补货阈值 (健康号少于此数时补货)</span>
             <input id="cfgRestockWatermark" type="number" min="1" max="100" value="6">
           </label>
+          <label>
+            <span>单轮最大踢席熔断上限 (0=不限)</span>
+            <input id="cfgAutoMaxKick" type="number" min="0" max="100" value="5">
+          </label>
+          <label>
+            <span>单号最大跨空间数 (0=不限，防单号爆雷)</span>
+            <input id="cfgMaxWsPerAcc" type="number" min="0" max="50" value="0">
+          </label>
+          <label>
+            <span>重度任务错峰窗口 (如 02:00-07:00，留空全天)</span>
+            <input id="cfgOffpeakWindow" type="text" placeholder="留空全天执行，例如 02:00-07:00">
+          </label>
+          <label>
+            <span>中转号冷静期复查间隔 (小时)</span>
+            <input id="cfgDonorRetryHours" type="number" min="1" max="720" value="24">
+          </label>
           <label style="grid-column:1 / -1">
             <span>Webhook 战报/告警通知地址（飞书 / 钉钉 / 企业微信 / Telegram / 通用 JSON）</span>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -428,6 +444,7 @@
               <label class="inline-check"><input id="cfgAutoSync5030" type="checkbox" checked> <span>自动同步健康号2FA到5030</span></label>
               <label class="inline-check"><input id="cfgAutoRestock5020" type="checkbox"> <span>低水位自动从5020补货</span></label>
               <label class="inline-check"><input id="cfgAutoDailyBackup" type="checkbox" checked> <span>每日自动热备数据库与配置</span></label>
+              <label class="inline-check"><input id="cfgAutoRetryDonor" type="checkbox"> <span>中转号冷静期自动复查恢复</span></label>
               <label class="inline-check"><input id="cfgAutoRotate7d" type="checkbox"> <span>7d周额度打空自动轮换替补</span></label>
               <label class="inline-check"><input id="cfgAutoDailyDigest" type="checkbox" checked> <span>每日运行日报 (Webhook)</span></label>
               <label class="inline-check"><input id="cfgAutoConvergeImport" type="checkbox" checked> <span>导入新号后自动触发收敛</span></label>
@@ -871,6 +888,6 @@
 
   <div id="toast" class="toast" hidden></div>
   <script src="/static/api.js?v=20261213_14"></script>
-  <script src="/static/app.js?v=20261217_4"></script>
+  <script src="/static/app.js?v=20261217_5"></script>
 </body>
 </html>
