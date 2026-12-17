@@ -1202,6 +1202,9 @@ def create_app(
                     "AUTO_CHILD_BATCH_LIMIT": settings.get_int("AUTO_CHILD_BATCH_LIMIT", 10, minimum=1, maximum=100),
                     "AUTO_PUSH_SUB2": settings.get_bool("AUTO_PUSH_SUB2", True),
                     "AUTO_DELETE_DEAD_SUB2": settings.get_bool("AUTO_DELETE_DEAD_SUB2", True),
+                    "AUTO_SUB2_REVERSE_HEAL": settings.get_bool("AUTO_SUB2_REVERSE_HEAL", True),
+                    "AUTO_ROTATE_EXHAUSTED_7D": settings.get_bool("AUTO_ROTATE_EXHAUSTED_7D", False),
+                    "AUTO_DAILY_DIGEST": settings.get_bool("AUTO_DAILY_DIGEST", True),
                     "AUTO_CONVERGE_ON_IMPORT": settings.get_bool("AUTO_CONVERGE_ON_IMPORT", True),
                     "AUTO_HEAL_INTERVAL": settings.get_int("AUTO_HEAL_INTERVAL", 1800, minimum=120, maximum=86400),
                     "AUTO_MATRIX_MODE": settings.get_bool("AUTO_MATRIX_MODE", False),
@@ -1250,6 +1253,9 @@ def create_app(
             "AUTO_PROCESS_CHILDREN",
             "AUTO_PUSH_SUB2",
             "AUTO_DELETE_DEAD_SUB2",
+            "AUTO_SUB2_REVERSE_HEAL",
+            "AUTO_ROTATE_EXHAUSTED_7D",
+            "AUTO_DAILY_DIGEST",
             "AUTO_CONVERGE_ON_IMPORT",
             "AUTO_MATRIX_MODE",
             "AUTO_CROSS_JOIN",
@@ -1477,6 +1483,22 @@ def create_app(
         body = request.get_json(silent=True) or {}
         ws = str(body.get("workspace_id") or "").strip()
         res = reconciler.cleanup_dead_sub2_accounts(workspace_id=ws)
+        return jsonify({"ok": True, **res})
+
+    @app.route("/api/sub2/reverse-heal", methods=["POST"])
+    def api_sub2_reverse_heal():
+        body = request.get_json(silent=True) or {}
+        ws = str(body.get("workspace_id") or "").strip()
+        conc = settings.get_int("MAX_CONCURRENCY", 3, minimum=1, maximum=32)
+        res = reconciler.sync_sub2_reverse_health(workspace_id=ws, concurrency=conc)
+        return jsonify({"ok": True, **res})
+
+    @app.route("/api/matrix/rotate-7d", methods=["POST"])
+    def api_matrix_rotate_7d():
+        body = request.get_json(silent=True) or {}
+        ws = str(body.get("workspace_id") or "").strip()
+        conc = settings.get_int("MAX_CONCURRENCY", 3, minimum=1, maximum=32)
+        res = reconciler.rotate_exhausted_seats(workspace_id=ws, concurrency=conc)
         return jsonify({"ok": True, **res})
 
     @app.route("/api/webhook/test", methods=["POST"])

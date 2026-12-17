@@ -52,6 +52,8 @@ class AutoManager:
         self._events: deque[str] = deque(maxlen=50)
         self._cooldowns: dict[str, float] = {}
         self._last_heal_mono: float = 0.0
+        self._last_sub2_watch_mono: float = 0.0
+        self._last_digest_day: str = ""
         self._state: dict[str, Any] = {
             "enabled": self.settings.get_bool("AUTO_MANAGE_ENABLED", False),
             "running_cycle": False,
@@ -83,6 +85,9 @@ class AutoManager:
                 "auto_child_batch_limit": self.settings.get_int("AUTO_CHILD_BATCH_LIMIT", 10, minimum=1, maximum=100),
                 "auto_push_sub2": self.settings.get_bool("AUTO_PUSH_SUB2", True),
                 "auto_delete_dead_sub2": self.settings.get_bool("AUTO_DELETE_DEAD_SUB2", True),
+                "auto_sub2_reverse_heal": self.settings.get_bool("AUTO_SUB2_REVERSE_HEAL", True),
+                "auto_rotate_exhausted_7d": self.settings.get_bool("AUTO_ROTATE_EXHAUSTED_7D", False),
+                "auto_daily_digest": self.settings.get_bool("AUTO_DAILY_DIGEST", True),
                 "auto_converge_on_import": self.settings.get_bool("AUTO_CONVERGE_ON_IMPORT", True),
                 "auto_heal_interval": self.settings.get_int("AUTO_HEAL_INTERVAL", 1800, minimum=120, maximum=86400),
                 "auto_rebind_2fa": self.settings.get_bool("AUTO_REBIND_2FA", False),
@@ -267,9 +272,49 @@ class AutoManager:
                     if res_m.get("summary"):
                         self._log(f"自动收敛巡检: {res_m['summary']}")
 
+                    # Fast Sub2API reverse health watch (every 5 min by default): instant 401 heal or banned purge+backfill
+                    now_mono = time.monotonic()
+                    sub2_watch_iv = self.settings.get_int("AUTO_SUB2_WATCH_INTERVAL", 300, minimum=60, maximum=3600)
+                    if (
+                        self.settings.get_bool("AUTO_SUB2_REVERSE_HEAL", True)
+                        and hasattr(self._reconciler, "sync_sub2_reverse_health")
+                        and not self._stop_event.is_set()
+                        and (self._last_sub2_watch_mono <= 0 or (now_mono - self._last_sub2_watch_mono) >= float(sub2_watch_iv))
+                    ):
+                        self._last_sub2_watch_mono = now_mono
+                        try:
+                            rh = self._reconciler.sync_sub2_reverse_health(concurrency=conc)
+                            if int(rh.get("healed") or 0) or int(rh.get("kicked") or 0) or int(rh.get("cleaned") or 0):
+                                rh_msg = (
+                                    f"Sub2反向自愈: 续期 {rh.get('healed', 0)} · 踢废 {rh.get('kicked', 0)} · "
+                                    f"补位 {rh.get('backfilled', 0)} · 清死号 {rh.get('cleaned', 0)}"
+                                )
+                                self._log(rh_msg)
+                                self.notifier.notify(
+                                    "Sub2API 反向秒级自愈战报",
+                                    rh_msg,
+                                    level="warning" if int(rh.get("kicked") or 0) > 0 else "success",
+                                    dedup_key="sub2_reverse_heal",
+                                    cooldown_seconds=300.0,
+                                )
+                        except Exception as exc:
+                            errors.append(f"Sub2反向自愈: {exc}")
+
+                    # Optional 7d-exhausted smart seat rotation (when spare healthy accounts exist)
+                    if (
+                        self.settings.get_bool("AUTO_ROTATE_EXHAUSTED_7D", False)
+                        and hasattr(self._reconciler, "rotate_exhausted_seats")
+                        and not self._stop_event.is_set()
+                    ):
+                        try:
+                            rot = self._reconciler.rotate_exhausted_seats(concurrency=conc)
+                            if int(rot.get("rotated") or 0) > 0:
+                                self._log(f"🔄 7d耗尽自动轮换: 轮出 {rot['rotated']} · 补位 {rot.get('backfilled', 0)} · 取凭证 {rot.get('harvested', 0)}")
+                        except Exception as exc:
+                            errors.append(f"7d自动轮换: {exc}")
+
                     # Periodic deep heal & dead-seat purge + backfill + Sub2 cleanup
                     heal_interval = self.settings.get_int("AUTO_HEAL_INTERVAL", 1800, minimum=120, maximum=86400)
-                    now_mono = time.monotonic()
                     if (
                         self._matrix_engine is not None
                         and not self._stop_event.is_set()
@@ -374,6 +419,52 @@ class AutoManager:
             summary = (
                 f"同步母号 {mothers_synced} · 续期 {mothers_healed} · 升Owner {owners_promoted} · 自动入队子号 {children_queued}"
             )
+            # Proxy pool health & Daily Digest Webhook notifications
+            if self.notifier.is_enabled():
+                try:
+                    pool = self.settings.proxy_pool()
+                    if pool and hasattr(self.scheduler, "proxy_router"):
+                        snap_p = self.scheduler.proxy_router.snapshot(pool)
+                        healthy_p = sum(1 for x in snap_p if x.get("healthy"))
+                        if healthy_p == 0:
+                            self.notifier.notify(
+                                "代理池全挂告警",
+                                f"当前配置的 {len(pool)} 个代理全部不可用，请检查链式代理或上游节点。",
+                                level="error",
+                                dedup_key="proxy_pool_down",
+                                cooldown_seconds=1800.0,
+                            )
+                except Exception:
+                    pass
+                try:
+                    today_str = datetime.now().strftime("%Y-%m-%d")
+                    if (
+                        self.settings.get_bool("AUTO_DAILY_DIGEST", True)
+                        and datetime.now().hour >= 9
+                        and self._last_digest_day != today_str
+                    ):
+                        self._last_digest_day = today_str
+                        st_all = self.db.stats()
+                        creds_all = self.db.list_seat_credentials(limit=2000, include_secrets=False)
+                        active_paid = [
+                            c for c in creds_all
+                            if c.get("seat_status") == "active" and str(c.get("plan_type") or "").lower() != "free"
+                        ]
+                        avail_q = sum(
+                            1 for c in active_paid
+                            if (c.get("quota_5h_pct") is None or int(c.get("quota_5h_pct") or 0) > 0)
+                            and (c.get("quota_7d_pct") is None or int(c.get("quota_7d_pct") or 0) > 0)
+                        )
+                        digest_body = (
+                            f"日期: {today_str}\n"
+                            f"在线付费席位: {len(active_paid)} · 可用额度: {avail_q}/{len(active_paid)}\n"
+                            f"账号池总计: {st_all.get('total', 0)} · 成功/健康: {st_all.get('success', 0)} · 失败/异常: {st_all.get('failed', 0)}\n"
+                            f"本轮巡检: {summary}"
+                        )
+                        self.notifier.notify("每日号池运行日报", digest_body, level="info", dedup_key=f"daily:{today_str}", cooldown_seconds=80000.0)
+                except Exception:
+                    pass
+
             with self._lock:
                 self._state["last_run_at"] = utc_now()
                 self._state["last_summary"] = summary

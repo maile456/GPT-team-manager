@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import threading
+import time
 from typing import Any
 
 from .config import Settings
@@ -286,6 +287,217 @@ class SeatReconciler:
             concurrency=concurrency,
         )
         return {"refreshed": int(res.get("harvested") or 0), "attempted": len(expiring_ids)}
+
+    def sync_sub2_reverse_health(self, *, workspace_id: str = "", concurrency: int = 3) -> dict[str, Any]:
+        """Pull Sub2API error accounts and instantly heal 401 tokens or purge+replace banned seats."""
+        from .sub2_bridge import Sub2ApiClient, Sub2ApiConfig, parse_group_ids
+
+        base_url = self.settings.get("SUB2API_API_BASE", "").strip()
+        api_key = self.settings.get("SUB2API_API_KEY", "").strip()
+        if not base_url or not api_key:
+            return {"checked": 0, "healed": 0, "kicked": 0, "backfilled": 0, "cleaned": 0}
+        cfg = Sub2ApiConfig(
+            api_base=base_url,
+            api_key=api_key,
+            auth_header=self.settings.get("SUB2API_AUTH_HEADER", "x-api-key"),
+            auth_prefix=self.settings.get("SUB2API_AUTH_PREFIX", ""),
+            concurrency=self.settings.get_int("SUB2_CONCURRENCY", 3, minimum=1, maximum=20),
+            group_ids=tuple(parse_group_ids(self.settings.get("SUB2_GROUP_IDS", ""))),
+            timeout=float(self.settings.get_int("SUB2API_TIMEOUT", 20, minimum=5, maximum=120)),
+        )
+        client = Sub2ApiClient(cfg)
+        err_items = client.list_error_accounts(page_size=200)
+        if not err_items:
+            return {"checked": 0, "healed": 0, "kicked": 0, "backfilled": 0, "cleaned": 0}
+
+        all_creds = self.db.list_seat_credentials(workspace_id=workspace_id, limit=5000, include_secrets=False)
+        by_s2_id = {str(c.get("sub2_account_id") or "").strip(): c for c in all_creds if str(c.get("sub2_account_id") or "").strip()}
+        by_pair = {(str(c.get("email") or "").strip().casefold(), str(c.get("workspace_id") or "").strip().casefold()): c for c in all_creds}
+
+        refresh_cred_ids: list[str] = []
+        dead_rows: list[dict[str, Any]] = []
+        dead_s2_only_ids: list[str] = []
+        fatal_markers = ("account_deactivated", "account_deleted", "user_deactivated", "banned", "suspended")
+
+        for it in err_items:
+            s2_id = str(it.get("id") or "").strip()
+            creds_obj = it.get("credentials") if isinstance(it.get("credentials"), dict) else {}
+            it_em = str(creds_obj.get("email") or "").strip().casefold()
+            it_wid = str(creds_obj.get("chatgpt_account_id") or creds_obj.get("account_id") or "").strip().casefold()
+            err_text = str(it.get("error_message") or it.get("last_error") or it.get("error") or "").strip()
+            low_err = err_text.lower()
+
+            matched = by_s2_id.get(s2_id) or (by_pair.get((it_em, it_wid)) if it_em and it_wid else None)
+            if not matched:
+                continue
+            if workspace_id and str(matched.get("workspace_id") or "") != workspace_id:
+                continue
+
+            seat_st = str(matched.get("seat_status") or "").strip().lower()
+            if seat_st in {"kicked", "abnormal"}:
+                if s2_id:
+                    dead_s2_only_ids.append(s2_id)
+                continue
+
+            if any(m in low_err for m in fatal_markers):
+                dead_rows.append(matched)
+            else:
+                refresh_cred_ids.append(str(matched["id"]))
+
+        healed = 0
+        kicked = 0
+        backfilled = 0
+        cleaned = 0
+
+        # 1. Clean already-kicked zombie records in Sub2API
+        if dead_s2_only_ids and self.settings.get_bool("AUTO_DELETE_DEAD_SUB2", True):
+            for s2_id in dead_s2_only_ids:
+                try:
+                    client.delete_account(s2_id)
+                    cleaned += 1
+                    row_m = by_s2_id.get(s2_id)
+                    if row_m:
+                        self.db.upsert_seat_credential(row_m["email"], row_m["workspace_id"], sub2_account_id="", sub2_status="deleted", sub2_error="")
+                except Exception:
+                    pass
+
+        # 2. Try instant OAuth refresh for transient 401/revoked tokens
+        if refresh_cred_ids:
+            self.matrix.log(f"🔁 Sub2API 反向巡检发现 {len(refresh_cred_ids)} 条异常凭证，尝试原地秒级续期自愈...")
+            h_res = self.matrix.harvest_matrix_credentials(
+                workspace_id=workspace_id,
+                cred_ids=refresh_cred_ids,
+                refresh_all=True,
+                concurrency=concurrency,
+            )
+            refreshed_ok_ids: list[str] = []
+            for cid in refresh_cred_ids:
+                cur = self.db.get_seat_credential_by_id(cid) if hasattr(self.db, "get_seat_credential_by_id") else None
+                if not cur:
+                    matches = self.db.list_seat_credentials_by_ids([cid], include_secrets=False)
+                    cur = matches[0] if matches else None
+                if not cur:
+                    continue
+                if str(cur.get("seat_status") or "").lower() == "abnormal":
+                    dead_rows.append(cur)
+                elif str(cur.get("seat_status") or "").lower() == "active":
+                    refreshed_ok_ids.append(cid)
+            if refreshed_ok_ids and int(h_res.get("harvested") or 0) > 0:
+                p_res = self.push_unpushed_to_sub2(workspace_id=workspace_id, cred_ids=refreshed_ok_ids)
+                healed = int(p_res.get("pushed") or 0)
+
+        # 3. Kick confirmed dead seats, clean Sub2 dead records, backfill & push replacements
+        if dead_rows:
+            dead_emails = {str(r.get("email") or "").strip().casefold() for r in dead_rows if r.get("email")}
+            for em in dead_emails:
+                acc = self.db.get_account_by_email(em)
+                if acc:
+                    self.db.update_fields(acc["id"], account_health="abnormal", status="failed", error_code="account_deactivated")
+            k_res = self.matrix._kick_seat_rows(dead_rows, reason="Sub2API 反向巡检确认废号", concurrency=concurrency)
+            kicked = int(k_res.get("kicked") or 0)
+            if self.settings.get_bool("AUTO_DELETE_DEAD_SUB2", True):
+                cleaned += int((self.cleanup_dead_sub2_accounts(workspace_id=workspace_id) or {}).get("cleaned") or 0)
+            if kicked > 0:
+                touched_ws = sorted({str(r.get("workspace_id") or "") for r in dead_rows if r.get("workspace_id")})
+                f_res = self.matrix.fill_workspace_seats(
+                    touched_ws or ([workspace_id] if workspace_id else None),
+                    allow_cross_join=self.settings.get_bool("AUTO_CROSS_JOIN", True),
+                    concurrency=concurrency,
+                )
+                backfilled = int(f_res.get("joined") or 0)
+                if backfilled > 0:
+                    self.matrix.harvest_matrix_credentials(workspace_id=workspace_id, concurrency=concurrency)
+                    if self.settings.get_bool("AUTO_PUSH_SUB2", True):
+                        self.push_unpushed_to_sub2(workspace_id=workspace_id)
+
+        if healed or kicked or cleaned:
+            self.matrix.log(f"🔁 Sub2API 反向自愈完成：秒级续期 {healed} · 踢废 {kicked} · 补位 {backfilled} · 清死号 {cleaned}")
+        return {
+            "checked": len(err_items),
+            "healed": healed,
+            "kicked": kicked,
+            "backfilled": backfilled,
+            "cleaned": cleaned,
+        }
+
+    def rotate_exhausted_seats(
+        self,
+        *,
+        workspace_id: str = "",
+        min_reset_hours: float = 24.0,
+        concurrency: int = 3,
+    ) -> dict[str, Any]:
+        """Rotate out 7d=0% seats (with reset > min_reset_hours away) when spare healthy accounts exist."""
+        now_ts = int(time.time())
+        min_reset_ts = now_ts + int(float(min_reset_hours) * 3600.0)
+        all_accs = self.db.list_accounts(filter_mode="all", limit=2000, include_secrets=True, include_logs=False)
+        protected_emails = {
+            str(a.get("email") or "").strip().casefold()
+            for a in all_accs
+            if int(a.get("is_protected") or 0) == 1
+        }
+        healthy_pool = {
+            str(a.get("email") or "").strip().casefold()
+            for a in all_accs
+            if str(a.get("account_health") or "healthy").strip().lower() == "healthy"
+            and a.get("password")
+            and a.get("totp_secret")
+        }
+        all_creds = self.db.list_seat_credentials(workspace_id=workspace_id, limit=5000, include_secrets=False)
+        by_ws_members: dict[str, set[str]] = {}
+        exhausted_by_ws: dict[str, list[dict[str, Any]]] = {}
+        for c in all_creds:
+            if str(c.get("seat_status") or "").lower() != "active":
+                continue
+            wid = str(c.get("workspace_id") or "").strip()
+            em = str(c.get("email") or "").strip().casefold()
+            if not wid or not em:
+                continue
+            by_ws_members.setdefault(wid, set()).add(em)
+            if str(c.get("plan_type") or "").strip().lower() == "free":
+                continue
+            if em in protected_emails:
+                continue
+            q7 = c.get("quota_7d_pct")
+            r7 = int(c.get("quota_7d_reset") or 0)
+            if q7 is not None and int(q7) <= 0 and (r7 == 0 or r7 >= min_reset_ts):
+                exhausted_by_ws.setdefault(wid, []).append(c)
+
+        to_rotate: list[dict[str, Any]] = []
+        touched_ws: list[str] = []
+        for wid, rows in exhausted_by_ws.items():
+            members = by_ws_members.get(wid, set())
+            spares = [em for em in healthy_pool if em not in members]
+            if not spares:
+                continue
+            take = min(len(rows), len(spares))
+            to_rotate.extend(rows[:take])
+            touched_ws.append(wid)
+
+        if not to_rotate:
+            return {"rotated": 0, "backfilled": 0, "harvested": 0}
+
+        self.matrix.log(f"🔄 7d 周额度打空自动换班：计划轮换 {len(to_rotate)} 个席位（保留原号健康状态）...")
+        k_res = self.matrix._kick_seat_rows(to_rotate, reason="7d额度耗尽自动轮换", concurrency=concurrency)
+        rotated = int(k_res.get("kicked") or 0)
+        if rotated <= 0:
+            return {"rotated": 0, "backfilled": 0, "harvested": 0}
+        if self.settings.get_bool("AUTO_DELETE_DEAD_SUB2", True):
+            self.cleanup_dead_sub2_accounts(workspace_id=workspace_id)
+        f_res = self.matrix.fill_workspace_seats(
+            touched_ws,
+            allow_cross_join=self.settings.get_bool("AUTO_CROSS_JOIN", True),
+            concurrency=concurrency,
+        )
+        backfilled = int(f_res.get("joined") or 0)
+        harvested = 0
+        if backfilled > 0:
+            h_res = self.matrix.harvest_matrix_credentials(workspace_id=workspace_id, concurrency=concurrency)
+            harvested = int(h_res.get("harvested") or 0)
+            if self.settings.get_bool("AUTO_PUSH_SUB2", True):
+                self.push_unpushed_to_sub2(workspace_id=workspace_id)
+        self.matrix.log(f"🔄 7d 轮换完成：轮出 {rotated} · 替补入席 {backfilled} · 取凭证 {harvested}")
+        return {"rotated": rotated, "backfilled": backfilled, "harvested": harvested}
 
     def run_full(
         self,

@@ -77,22 +77,30 @@ class DynamicOwnerPool:
                 changed = True
                 self._log(f"动态入口池：自动停用已封号入口 {prof} ({em})", "WARNING")
 
-        # 2. Ensure every known workspace has at least one enabled non-DEAD Owner entry
+        # 2. Ensure every known workspace has at least one enabled non-DEAD, non-error Owner entry
+        snaps_by_prof = {
+            str(s.get("profile") or ""): s
+            for s in (self.db.list_mother_snapshots() if hasattr(self.db, "list_mother_snapshots") else [])
+        }
         for wid in sorted(ws_ids):
             has_live = False
+            existing_emails_in_ws: set[str] = set()
             for prof, pval in cfg_accs.items():
                 if not isinstance(pval, dict) or not bool(pval.get("enabled", True)):
                     continue
                 if str(pval.get("account_id") or "").strip() != wid:
                     continue
                 em = str(pval.get("email") or "").strip().casefold()
-                if state_by_email.get(em) != AccountState.DEAD.value:
+                existing_emails_in_ws.add(em)
+                snap = snaps_by_prof.get(prof) or {}
+                tok_err = str(snap.get("token_status") or "").strip().lower() == "error"
+                if state_by_email.get(em) != AccountState.DEAD.value and not tok_err:
                     has_live = True
                     break
             if has_live:
                 continue
 
-            # Find a healthy ACTIVE member of this workspace (prefer one with existing authorization template)
+            # Find a healthy ACTIVE member of this workspace (prefer one not already failing and with auth template)
             seats = self.db.list_seat_credentials(workspace_id=wid, limit=200, include_secrets=False)
             healthy_emails = [
                 str(s.get("email") or "").strip().casefold()
@@ -100,13 +108,23 @@ class DynamicOwnerPool:
                 if str(s.get("seat_status") or "").lower() != "kicked"
                 and state_by_email.get(str(s.get("email") or "").strip().casefold()) == AccountState.ACTIVE.value
             ]
-            healthy_emails.sort(key=lambda e: (0 if e in auth_template_by_email else 1, e))
+            healthy_emails.sort(
+                key=lambda e: (
+                    0 if e not in existing_emails_in_ws else 1,
+                    0 if e in auth_template_by_email else 1,
+                    e,
+                )
+            )
             for cand_em in healthy_emails:
                 acc = acc_by_email.get(cand_em)
                 if not acc or not acc.get("password") or not acc.get("totp_secret"):
                     continue
                 prof_name = _safe_profile_name(cand_em, wid)
+                if prof_name in cfg_accs and str((snaps_by_prof.get(prof_name) or {}).get("token_status") or "").lower() == "error":
+                    continue
                 tmpl = dict(auth_template_by_email.get(cand_em) or {})
+                if acc.get("web_access_token") and not tmpl.get("authorization"):
+                    tmpl["authorization"] = f"Bearer {acc['web_access_token']}"
                 tmpl.update(
                     {
                         "email": cand_em,
@@ -121,7 +139,7 @@ class DynamicOwnerPool:
                 cfg_accs[prof_name] = tmpl
                 promoted_entries.append(prof_name)
                 changed = True
-                self._log(f"动态入口池：空间 {wid[:8]} 自动切换健康 Owner 入口 → {prof_name} ({cand_em})", "INFO")
+                self._log(f"动态入口池：空间 {wid[:8]} 自动热备切换健康 Owner 入口 → {prof_name} ({cand_em})", "INFO")
                 break
 
         if changed:

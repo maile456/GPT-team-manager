@@ -409,6 +409,9 @@
               <label class="inline-check"><input id="cfgAutoChildren" type="checkbox" checked> <span>自动推进待处理子号</span></label>
               <label class="inline-check"><input id="cfgAutoSub2" type="checkbox" checked> <span>自动推送 Sub2API</span></label>
               <label class="inline-check"><input id="cfgAutoDeleteDeadSub2" type="checkbox" checked> <span>踢废号时自动清理 Sub2API 死号</span></label>
+              <label class="inline-check"><input id="cfgAutoSub2ReverseHeal" type="checkbox" checked> <span>Sub2API 反向故障秒级自愈</span></label>
+              <label class="inline-check"><input id="cfgAutoRotate7d" type="checkbox"> <span>7d周额度打空自动轮换替补</span></label>
+              <label class="inline-check"><input id="cfgAutoDailyDigest" type="checkbox" checked> <span>每日运行日报 (Webhook)</span></label>
               <label class="inline-check"><input id="cfgAutoConvergeImport" type="checkbox" checked> <span>导入新号后自动触发收敛</span></label>
               <label class="inline-check"><input id="cfgAutoMatrixMode" type="checkbox"> <span>自动矩阵模式（互加填满/取凭证/踢异常）</span></label>
               <label class="inline-check"><input id="cfgAutoCrossJoin" type="checkbox" checked> <span>允许同号跨多空间最大化</span></label>
@@ -850,6 +853,6 @@
 
   <div id="toast" class="toast" hidden></div>
   <script src="/static/api.js?v=20261213_14"></script>
-  <script src="/static/app.js?v=20261217_2"></script>
+  <script src="/static/app.js?v=20261217_3"></script>
 </body>
 </html>

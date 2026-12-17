@@ -107,6 +107,64 @@ class AutomationV2Tests(unittest.TestCase):
         self.assertTrue(mgr.notify_accounts_imported(3))
         self.assertTrue(mgr._wake_event.is_set())
 
+    def test_sub2_reverse_health_heals_401_and_kicks_dead(self) -> None:
+        self.settings.update_env({"SUB2API_API_BASE": "https://sub2.test", "SUB2API_API_KEY": "secret"})
+        self.db.import_lines("revoked@example.com----P1----JBSWY3DPEHPK3PXP\nbanned@example.com----P2----JBSWY3DPEHPK3PXP")
+        self.db.upsert_seat_credential("revoked@example.com", "ws-1", seat_status="active", plan_type="team", sub2_account_id="201", access_token="t1", refresh_token="r1")
+        self.db.upsert_seat_credential("banned@example.com", "ws-1", seat_status="active", plan_type="team", sub2_account_id="202", access_token="t2", refresh_token="r2")
+
+        eng = MatrixEngine(self.settings, self.db)
+        rec = SeatReconciler(self.settings, self.db, eng)
+
+        fake_errs = [
+            {"id": "201", "platform": "openai", "status": "error", "error_message": "Token revoked (401)", "credentials": {"email": "revoked@example.com", "chatgpt_account_id": "ws-1"}},
+            {"id": "202", "platform": "openai", "status": "error", "error_message": "account_deactivated", "credentials": {"email": "banned@example.com", "chatgpt_account_id": "ws-1"}},
+        ]
+        with (
+            patch.object(Sub2ApiClient, "list_error_accounts", return_value=fake_errs),
+            patch.object(Sub2ApiClient, "delete_account", return_value={"ok": True, "deleted": True}) as m_del,
+            patch.object(eng, "harvest_matrix_credentials", return_value={"harvested": 1, "attempted": 1, "abnormal": 0}) as m_harv,
+            patch.object(rec, "push_unpushed_to_sub2", return_value={"pushed": 1, "total": 1, "errors": []}) as m_push,
+            patch.object(eng, "_kick_seat_rows", return_value={"kicked": 1, "errors": []}) as m_kick,
+            patch.object(eng, "fill_workspace_seats", return_value={"joined": 0, "attempted": 0, "errors": []}),
+        ):
+            res = rec.sync_sub2_reverse_health()
+        self.assertEqual(res["healed"], 1)
+        self.assertEqual(res["kicked"], 1)
+        self.assertEqual(res["cleaned"], 1)
+        m_harv.assert_called_once()
+        m_push.assert_called_once()
+        m_kick.assert_called_once()
+        m_del.assert_called_once_with("202")
+        self.assertEqual(self.db.get_account_by_email("banned@example.com")["account_health"], "abnormal")
+
+    def test_rotate_exhausted_7d_preserves_account_health(self) -> None:
+        import time as _t
+
+        self.db.import_lines("tired@example.com----P1----JBSWY3DPEHPK3PXP\nspare@example.com----P2----JBSWY3DPEHPK3PXP")
+        self.db.upsert_seat_credential(
+            "tired@example.com",
+            "ws-1",
+            seat_status="active",
+            plan_type="team",
+            quota_7d_pct=0,
+            quota_7d_reset=int(_t.time()) + 72 * 3600,
+        )
+        eng = MatrixEngine(self.settings, self.db)
+        rec = SeatReconciler(self.settings, self.db, eng)
+        with (
+            patch.object(eng, "_kick_seat_rows", return_value={"kicked": 1, "errors": []}) as m_kick,
+            patch.object(eng, "fill_workspace_seats", return_value={"joined": 1, "attempted": 1, "errors": []}),
+            patch.object(eng, "harvest_matrix_credentials", return_value={"harvested": 1, "attempted": 1, "abnormal": 0}),
+            patch.object(rec, "push_unpushed_to_sub2", return_value={"pushed": 1, "total": 1, "errors": []}),
+        ):
+            res = rec.rotate_exhausted_seats()
+        self.assertEqual(res["rotated"], 1)
+        self.assertEqual(res["backfilled"], 1)
+        m_kick.assert_called_once()
+        # Crucially, tired@example.com must remain healthy (not marked dead!)
+        self.assertEqual(self.db.get_account_by_email("tired@example.com")["account_health"], "healthy")
+
 
 if __name__ == "__main__":
     unittest.main()

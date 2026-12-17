@@ -214,6 +214,18 @@ class Sub2ApiClient:
             return [x for x in payload["items"] if isinstance(x, dict)]
         return []
 
+    def list_error_accounts(self, *, page_size: int = 200) -> list[dict[str, Any]]:
+        """Return OpenAI accounts in Sub2API that are currently in error or unschedulable state."""
+        out: list[dict[str, Any]] = []
+        for it in self.list_accounts(page_size=page_size):
+            if str(it.get("platform") or "").strip().lower() != "openai":
+                continue
+            st = str(it.get("status") or "").strip().lower()
+            err = str(it.get("error_message") or it.get("last_error") or it.get("error") or "").strip()
+            if st == "error" or (err and not bool(it.get("schedulable", True))):
+                out.append(it)
+        return out
+
     def find_existing_account_id(self, *, email: str = "", account_id: str = "") -> str:
         em = str(email or "").strip().casefold()
         wid = str(account_id or "").strip().casefold()

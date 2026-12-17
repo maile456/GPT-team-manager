@@ -1170,6 +1170,9 @@
     if ($("#cfgAutoSub2")) $("#cfgAutoSub2").checked = s.AUTO_PUSH_SUB2 !== false;
     if ($("#chkAutoSub2")) $("#chkAutoSub2").checked = s.AUTO_PUSH_SUB2 !== false;
     if ($("#cfgAutoDeleteDeadSub2")) $("#cfgAutoDeleteDeadSub2").checked = s.AUTO_DELETE_DEAD_SUB2 !== false;
+    if ($("#cfgAutoSub2ReverseHeal")) $("#cfgAutoSub2ReverseHeal").checked = s.AUTO_SUB2_REVERSE_HEAL !== false;
+    if ($("#cfgAutoRotate7d")) $("#cfgAutoRotate7d").checked = Boolean(s.AUTO_ROTATE_EXHAUSTED_7D);
+    if ($("#cfgAutoDailyDigest")) $("#cfgAutoDailyDigest").checked = s.AUTO_DAILY_DIGEST !== false;
     if ($("#cfgAutoConvergeImport")) $("#cfgAutoConvergeImport").checked = s.AUTO_CONVERGE_ON_IMPORT !== false;
     if ($("#cfgAutoMatrixMode")) $("#cfgAutoMatrixMode").checked = Boolean(s.AUTO_MATRIX_MODE);
     if ($("#cfgAutoCrossJoin")) $("#cfgAutoCrossJoin").checked = s.AUTO_CROSS_JOIN !== false;
@@ -2471,6 +2474,9 @@
             AUTO_PROCESS_CHILDREN: $("#cfgAutoChildren") ? Boolean($("#cfgAutoChildren").checked) : true,
             AUTO_PUSH_SUB2: Boolean($("#cfgAutoSub2")?.checked),
             AUTO_DELETE_DEAD_SUB2: $("#cfgAutoDeleteDeadSub2") ? Boolean($("#cfgAutoDeleteDeadSub2").checked) : true,
+            AUTO_SUB2_REVERSE_HEAL: $("#cfgAutoSub2ReverseHeal") ? Boolean($("#cfgAutoSub2ReverseHeal").checked) : true,
+            AUTO_ROTATE_EXHAUSTED_7D: Boolean($("#cfgAutoRotate7d")?.checked),
+            AUTO_DAILY_DIGEST: $("#cfgAutoDailyDigest") ? Boolean($("#cfgAutoDailyDigest").checked) : true,
             AUTO_CONVERGE_ON_IMPORT: $("#cfgAutoConvergeImport") ? Boolean($("#cfgAutoConvergeImport").checked) : true,
             AUTO_MATRIX_MODE: Boolean($("#cfgAutoMatrixMode")?.checked),
             AUTO_CROSS_JOIN: $("#cfgAutoCrossJoin") ? Boolean($("#cfgAutoCrossJoin").checked) : true,
