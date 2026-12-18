@@ -196,7 +196,7 @@ class AccountDB:
     def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
         self._local = threading.local()
-        self._all_conns: list[sqlite3.Connection] = []
+        self._all_conns: dict[int, tuple[threading.Thread, sqlite3.Connection]] = {}
         self._conn_list_lock = threading.Lock()
         self._write_lock = threading.RLock()
         self._init_lock = threading.RLock()
@@ -217,7 +217,7 @@ class AccountDB:
         except Exception:
             pass
         with self._conn_list_lock:
-            conns = list(self._all_conns)
+            conns = [c for _th, c in self._all_conns.values()]
             self._all_conns.clear()
         for c in conns:
             try:
@@ -280,8 +280,21 @@ class AccountDB:
             conn.execute("PRAGMA cache_size=-16000")
             conn.execute("PRAGMA mmap_size=67108864")
             self._local.conn = conn
+            cur_th = threading.current_thread()
+            cur_tid = threading.get_ident()
+            stale_conns: list[sqlite3.Connection] = []
             with self._conn_list_lock:
-                self._all_conns.append(conn)
+                for tid_k in list(self._all_conns.keys()):
+                    th_k, conn_k = self._all_conns[tid_k]
+                    if tid_k == cur_tid or not th_k.is_alive():
+                        self._all_conns.pop(tid_k, None)
+                        stale_conns.append(conn_k)
+                self._all_conns[cur_tid] = (cur_th, conn)
+            for sc in stale_conns:
+                try:
+                    sc.close()
+                except Exception:
+                    pass
         if not self._initialized:
             self._ensure_schema(conn)
         return conn
