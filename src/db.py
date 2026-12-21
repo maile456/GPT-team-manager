@@ -383,7 +383,8 @@ class AccountDB:
                     members_json TEXT NOT NULL DEFAULT '[]',
                     invites_json TEXT NOT NULL DEFAULT '[]',
                     last_error TEXT NOT NULL DEFAULT '',
-                    synced_at TEXT NOT NULL DEFAULT ''
+                    synced_at TEXT NOT NULL DEFAULT '',
+                    active_until TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE TABLE IF NOT EXISTS workspaces (
@@ -445,6 +446,9 @@ class AccountDB:
                 conn.execute("ALTER TABLE child_accounts ADD COLUMN login_ok INTEGER NOT NULL DEFAULT 0")
             if "web_access_token" not in cols:
                 conn.execute("ALTER TABLE child_accounts ADD COLUMN web_access_token TEXT NOT NULL DEFAULT ''")
+            mcols = {r[1] for r in conn.execute("PRAGMA table_info(mother_snapshots)").fetchall()}
+            if "active_until" not in mcols:
+                conn.execute("ALTER TABLE mother_snapshots ADD COLUMN active_until TEXT NOT NULL DEFAULT ''")
             conn.commit()
             self._initialized = True
 
@@ -1031,8 +1035,8 @@ class AccountDB:
                 INSERT INTO mother_snapshots (
                     profile, email, account_id, protected, enabled, role, plan_type,
                     seats_used, seats_entitled, pending_invites, token_status,
-                    members_json, invites_json, last_error, synced_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    members_json, invites_json, last_error, synced_at, active_until
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(profile) DO UPDATE SET
                     email=excluded.email,
                     account_id=excluded.account_id,
@@ -1047,7 +1051,8 @@ class AccountDB:
                     members_json=excluded.members_json,
                     invites_json=excluded.invites_json,
                     last_error=excluded.last_error,
-                    synced_at=excluded.synced_at
+                    synced_at=excluded.synced_at,
+                    active_until=CASE WHEN excluded.active_until != '' THEN excluded.active_until ELSE mother_snapshots.active_until END
                 """,
                 (
                     str(snap.get("profile") or ""),
@@ -1065,6 +1070,7 @@ class AccountDB:
                     json.dumps(snap.get("invites") or [], ensure_ascii=False),
                     str(snap.get("last_error") or ""),
                     str(snap.get("synced_at") or utc_now()),
+                    str(snap.get("active_until") or ""),
                 ),
             )
             conn.commit()

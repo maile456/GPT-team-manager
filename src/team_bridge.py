@@ -760,6 +760,7 @@ def sync_mother_snapshot(
             "invites": invites,
             "last_error": "",
             "synced_at": utc_now(),
+            "active_until": str(seats.get("active_until") or seats.get("renews_at") or ""),
         }
         db.upsert_mother_snapshot(snap)
         return snap
@@ -888,10 +889,18 @@ def build_workspaces_summary(
                 total_free += free
             total_non_owner += non_owners
 
+        ws_active_until = str(rep.get("active_until") or "").strip()
+        if not ws_active_until:
+            for x in items:
+                au = str(x.get("active_until") or "").strip()
+                if au:
+                    ws_active_until = au
+                    break
         ws_meta = meta.get(wid, {}) if wid else {}
         workspaces.append(
             {
                 "group_key": gkey,
+                "active_until": ws_active_until,
                 "account_id": wid,
                 "short_id": wid[:8] if wid else "待发现",
                 "is_unassigned": is_unassigned,

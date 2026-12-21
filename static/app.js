@@ -104,6 +104,28 @@
     }
   }
 
+  function fmtTeamRemaining(isoStr) {
+    if (!isoStr) return `<span class="tag muted" style="font-size:11px" title="点击「同步」拉取当前 Team 到期时间">⏳ 到期未知</span>`;
+    const ts = Date.parse(isoStr);
+    if (isNaN(ts)) return `<span class="tag muted" style="font-size:11px">⏳ ${esc(String(isoStr).slice(0, 10))}</span>`;
+    const diff = ts - Date.now();
+    const d = new Date(ts);
+    const pad = (n) => String(n).padStart(2, "0");
+    const dateStr = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const fullStr = `${dateStr} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    if (diff <= 0) return `<span class="tag err" style="font-size:11px" title="到期时间: ${fullStr}">⏳ 已到期 (${dateStr})</span>`;
+    const totalMins = Math.floor(diff / 60000);
+    const days = Math.floor(totalMins / 1440);
+    const hours = Math.floor((totalMins % 1440) / 60);
+    const mins = totalMins % 60;
+    let txt = "";
+    if (days >= 7) txt = `剩 ${days} 天 (${dateStr})`;
+    else if (days >= 1) txt = `剩 ${days}天${hours}小时 (${pad(d.getMonth() + 1)}-${pad(d.getDate())})`;
+    else txt = `剩 ${hours}小时${mins}分`;
+    const cls = days <= 3 ? "err" : days <= 7 ? "warn" : "ok";
+    return `<span class="tag ${cls}" style="font-size:11px" title="Team 到期时间: ${fullStr}">⏳ ${txt}</span>`;
+  }
+
   function renderMothers() {
     const grid = $("#mothersGrid");
     if (!grid) return;
@@ -149,7 +171,7 @@
           </div>
           <div class="ws-chip-meta">
             <span>🟢 <b>${w.worker_seat_count || 0}</b> 产能 · 席位 ${seatTxt}${pend ? ` · 待接 ${pend}` : ""}</span>
-            <span>入口: ${esc((w.profiles || []).join(", "))}</span>
+            <span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">${fmtTeamRemaining(w.active_until)} <span>入口: ${esc((w.profiles || []).join(", "))}</span></span>
           </div>
           <div class="seat-bar-wrap"><div class="seat-bar-fill" style="width:${pct}%"></div></div>
           <div class="ws-chip-actions">
@@ -682,6 +704,7 @@
                     <div class="seat-bar-wrap" style="width:90px"><div class="seat-bar-fill" style="width:${pct}%"></div></div>
                   </div>
                   ${ownerBadge}
+                  ${fmtTeamRemaining(w.active_until)}
                 </div>
                 <div class="ws-group-right">
                   ${w.account_id ? `<button class="btn xs ghost" data-ws-alias-edit="${esc(w.account_id)}">✏ 空间备注</button>` : ""}

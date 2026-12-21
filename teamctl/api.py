@@ -148,7 +148,14 @@ class TeamAPI:
             "by_type": by_type,
             "assigned": counts.get("seat_type_counts") or {},
             "maximum_seats": counts.get("maximum_seats"),
-            "renews_at": (sub.get("entitlement") or {}).get("renews_at") or "",
+            "renews_at": (sub.get("entitlement") or {}).get("renews_at") or sub.get("active_until") or "",
+            "active_until": (
+                sub.get("active_until")
+                or (sub.get("entitlement") or {}).get("expires_at")
+                or (sub.get("entitlement") or {}).get("renews_at")
+                or sub.get("renews_at")
+                or ""
+            ),
             "_sub_error": sub.get("_error"),
         }
 
